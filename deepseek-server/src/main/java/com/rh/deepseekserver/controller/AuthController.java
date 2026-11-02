@@ -1,6 +1,7 @@
 package com.rh.deepseekserver.controller;
 
 import com.rh.deepseekserver.dto.*;
+import com.rh.deepseekserver.security.JwtService;
 import com.rh.deepseekserver.service.AuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -14,9 +15,14 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
+    private final JwtService jwtService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(
+            AuthService authService,
+            JwtService jwtService
+    ) {
         this.authService = authService;
+        this.jwtService = jwtService;
     }
 
     @PostMapping("/register")
@@ -37,10 +43,17 @@ public class AuthController {
             @Valid @RequestBody LoginRequest request) {
 
         try {
-            return ResponseEntity.ok(authService.login(request));
+            UserResponse user = authService.login(request);
+            String token = jwtService.generateToken(user.id());
+            return ResponseEntity.ok(new LoginResponse(
+                    user.id(),
+                    user.username(),
+                    token,
+                    "Bearer"
+            ));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("message", e.getMessage()));
+                    .body(Map.of("message","用户名或密码错误"));
         }
     }
 }

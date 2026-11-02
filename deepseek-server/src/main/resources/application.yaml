@@ -18,3 +18,7 @@ deepseek:
   base-url: https://api.deepseek.com
   api-key: ${DEEPSEEK_API_KEY}  # $env:DEEPSEEK_API_KEY="sk-8726d3d20d1d48e99008e4808f9daab7"  只对当前会话的power shell有效
   model: deepseek-flash
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
