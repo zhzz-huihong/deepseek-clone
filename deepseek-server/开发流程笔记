@@ -4,6 +4,10 @@ $env:DB_PASSWORD="deepseek"
 $env:DEEPSEEK_API_KEY="sk-8726d3d20d1d48e99008e4808f9daab7"
 1 mvn clean compile 2 mvn spring-boot:run
 
+
+git switch -c  <新分支>  <起点分支>
+            ↑创建并切换   ↑基于哪个分支
+
 端口占用
 powershell  Stop-Process -Id (Get-NetTCPConnection -LocalPort 10080).OwningProcess -Force
 
