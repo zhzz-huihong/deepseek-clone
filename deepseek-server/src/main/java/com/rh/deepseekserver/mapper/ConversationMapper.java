@@ -9,8 +9,8 @@ import java.util.List;
 public interface ConversationMapper {
 
     @Insert("""
-        INSERT INTO conversation(title, model)
-        VALUES(#{title}, #{model})
+        INSERT INTO conversation(user_id, title, model)
+        VALUES(#{userId}, #{title}, #{model})
         """)
     @Options(
         useGeneratedKeys = true,
@@ -19,7 +19,7 @@ public interface ConversationMapper {
     int insert(Conversation conversation);
 
     @Select("""
-        SELECT id, title, model,
+        SELECT id, user_id, title, model,
                created_at, updated_at
         FROM conversation
         WHERE id = #{id}
