@@ -28,6 +28,11 @@ public class ConversationController {
         this.chatMessageService = chatMessageService;
     }
 
+    /**
+     * todo 直接返回 Conversation 实体，新增 userId 后会自动将该字段暴露到 JSON 响应中。后续建议使用响应 DTO，避免将内部数据库字段直接暴露给前端
+     * @param request
+     * @return
+     */
     @PostMapping
     public Conversation create( @Valid @RequestBody ConversationRequest request) {
         return service.create(request.title().trim());
