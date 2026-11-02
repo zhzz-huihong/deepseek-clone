@@ -20,8 +20,8 @@ public class ConversationService {
     public Conversation create(String title) {
         Conversation conversation = new Conversation();
         conversation.setTitle(title);
+        //todo 未实现登录认证，还不能从 JWT 中获取真实的用户 ID
         conversation.setModel("deepseek-flash");
-
         mapper.insert(conversation);
         return mapper.findById(conversation.getId());
     }
