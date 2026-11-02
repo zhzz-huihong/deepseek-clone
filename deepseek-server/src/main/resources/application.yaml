@@ -1,0 +1,20 @@
+server:
+  port: 10080
+
+spring:
+  application:
+    name: deepseek-server
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/deepseek_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: ${DB_USERNAME:deepseek}
+    password: ${DB_PASSWORD}  # $env:DB_PASSWORD="deepseek"  只对当前会话的power shell有效
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+
+deepseek:
+  base-url: https://api.deepseek.com
+  api-key: ${DEEPSEEK_API_KEY}  # $env:DEEPSEEK_API_KEY="sk-8726d3d20d1d48e99008e4808f9daab7"  只对当前会话的power shell有效
+  model: deepseek-flash

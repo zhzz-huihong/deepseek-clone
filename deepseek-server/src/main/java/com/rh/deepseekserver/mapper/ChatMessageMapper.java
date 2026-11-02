@@ -1,0 +1,46 @@
+package com.rh.deepseekserver.mapper;
+
+import com.rh.deepseekserver.entity.ChatMessage;
+import org.apache.ibatis.annotations.*;
+
+import java.util.List;
+
+@Mapper
+public interface ChatMessageMapper {
+
+    @Insert("""
+        INSERT INTO chat_message
+            (conversation_id, role, content, status)
+        VALUES
+            (#{conversationId}, #{role}, #{content}, #{status})
+        """)
+    @Options(
+        useGeneratedKeys = true,
+        keyProperty = "id"
+    )
+    int insert(ChatMessage message);
+
+    @Select("""
+        SELECT id, conversation_id, role, content,
+               status, prompt_tokens, completion_tokens,
+               created_at
+        FROM chat_message
+        WHERE conversation_id = #{conversationId}
+        ORDER BY id ASC
+        """)
+    List<ChatMessage> findByConversationId(
+            Long conversationId
+    );
+
+    @Update("""
+        UPDATE chat_message
+        SET content = #{content},
+            status = #{status}
+        WHERE id = #{id}
+        """)
+    int updateContentAndStatus(
+            @Param("id") Long id,
+            @Param("content") String content,
+            @Param("status") String status
+    );
+}

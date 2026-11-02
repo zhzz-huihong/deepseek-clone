@@ -1,0 +1,135 @@
+前端项目启动  npm run dev
+后端项目启动
+$env:DB_PASSWORD="deepseek"
+$env:DEEPSEEK_API_KEY="sk-8726d3d20d1d48e99008e4808f9daab7"
+1 mvn clean compile 2 mvn spring-boot:run
+
+端口占用
+powershell  Stop-Process -Id (Get-NetTCPConnection -LocalPort 10080).OwningProcess -Force
+
+数据库链接 mysql -u deepseek -p -h localhost deepseek_db
+
+下载maven 本次选择的是稳定版 3.9.16  选择日期为20261101    官方网址 https://maven.apache.org/download.cgi
+maven命令
+mvn clean compile
+mvn clean test
+mvn spring-boot:run
+参数 ：   -Dmaven.test.skip=true  跳过测试 不推荐
+
+
+数据库
+root  root
+-- 建库
+CREATE DATABASE IF NOT EXISTS deepseek_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE deepseek_db;
+-- 创建两个本机账号，分别对应 localhost（socket）和 127.0.0.1（TCP）连接
+CREATE USER 'deepseek'@'localhost' IDENTIFIED BY 'Str0ng_P@ssw0rd!2026';
+CREATE USER 'deepseek'@'127.0.0.1' IDENTIFIED BY 'Str0ng_P@ssw0rd!2026';
+GRANT SELECT, INSERT, UPDATE, DELETE ON deepseek_db.* TO 'deepseek'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON deepseek_db.* TO 'deepseek'@'127.0.0.1';
+-- 如果应用需要自动建表/改表，再追加：
+GRANT CREATE, ALTER, INDEX, DROP, REFERENCES ON deepseek_db.* TO 'deepseek'@'localhost';
+GRANT CREATE, ALTER, INDEX, DROP, REFERENCES ON deepseek_db.* TO 'deepseek'@'127.0.0.1';
+-- 检查认证插件是否默认为 caching_sha2_password
+SELECT user, host, plugin FROM mysql.user WHERE user = 'deepseek';
+-- 预期 plugin 列显示 caching_sha2_password
+-- 检查权限
+SHOW GRANTS FOR 'deepseek'@'localhost';
+SHOW GRANTS FOR 'deepseek'@'127.0.0.1';
+
+
+
+
+
+第一周 问题思考：
+WebClient 和 RestTemplate 的区别是什么？为什么 AI 流式应用更适合前者？
+ 1 阻塞和非阻塞 2 同步和异步 3 是否支持流式     AI流式交互 响应时间长  数据以token流形式持续到达 需要尽可能低的端到端延迟
+ 实践中注意！！！需要显式配置ExchangeStrategies来增大内存缓冲上限（应对大块数据），并使用limitRate或onBackpressureBuffer等操作符来实施背压策略，防止下游消费过慢导致缓冲区膨胀。同时，要确保整个调用链路（包括网关）都禁用缓冲，否则TTFT的优化效果会被中间层的缓冲抵消。
+DeepSeek API 为什么需要 messages 数组，而不是只传一个 prompt 字符串？
+ 1 DeepSeek 的 /chat/completions API 是一个无状态的服务 意味着服务端不会保存你的任何历史对话
+ 2 设计成message数组实际上是客户端在替服务端管理对话状态 ，将之前发生的对话告诉大语言模型
+ 3 结构化之后 模型可以区分那些话是自己说的（assistant） 那些话是用户说的（user） 那些是全局使用的 （system）
+SSE 与 WebSocket 有什么区别？为什么聊天生成适合 SSE？
+ 在于通信模型的不同  SSE 是服务器到客户端的单向推送方案   websocket是双向全双工协议
+ 在AI聊天场景下，SE恰好以最低的复杂度匹配了这个需求
+Flux<String> 如何逐步把模型生成的内容传给浏览器？
+  Spring 就会自动完成 SSE 的帧封装。每当 Flux 发射一个 String，它就作为一个独立的 data: 事件被写入响应流并立即 flush
+当用户点击“停止生成”时，如何取消正在执行的模型请求？
+ 前端关闭链接 1 使用 fetch + ReadableStream  调用 AbortController.abort()   2 使用 EventSource 调用 eventSource.close()
+ 后端关闭链接 原样返回 Flux<String>  取消信号就会沿chatservice方法的内部的算子链一路返回webclient
+
+第二周 问题思考：
+第一，为什么需要 conversation_id？
+因为一个会话可以包含多条消息，是典型的一对多关系。
+第二，为什么需要 role？
+因为 DeepSeek API 的 messages 需要区分消息发送者。例如：
+第三，为什么需要 status？
+因为流式生成可能被用户取消、发生超时或中途失败。不能将所有 assistant 消息都默认视为成功生成。
+
+
+@Transactional 如何管理 MyBatis 的数据库事务     mybatis源码 （看过一遍源码）   spring-mybatis源码
+@Options(useGeneratedKeys = true, keyProperty = "id") 为什么能在插入后获取 MySQL 自增主键
+
+为什么不能直接在 ChatService.streamChat() 方法上添加 @Transactional，期望它管理整个 SSE 流式生成过程？
+为什么 MySQL 已经保存了聊天记录，大模型仍然无法自动记住之前的对话？
+ 因为普通聊天补全 API 的请求是独立的。数据库中的历史消息不会自动进入模型上下文，必须由应用程序读取、筛选、排序并放入本次 API 请求的 messages 中。
+ 这就是 AI 应用开发中非常重要的 Context Engineering（上下文工程）。
+假设你有 100 轮历史对话，最近 10 轮能够放进上下文预算，但第一轮包含非常重要的用户约束。如果简单使用滑动窗口，第一轮约束就会丢失。
+ 这就是下一阶段需要研究的 Conversation Summarization（会话摘要压缩） 和长期记忆管理问题。
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+数据库表创建：：：
+CREATE TABLE conversation (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '会话ID',
+    title VARCHAR(255) NOT NULL DEFAULT '新对话',
+    model VARCHAR(100) NOT NULL DEFAULT 'deepseek-flash',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+        ON UPDATE CURRENT_TIMESTAMP(3),
+
+    PRIMARY KEY (id),
+    INDEX idx_updated_at (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE chat_message (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '消息ID',
+    conversation_id BIGINT NOT NULL COMMENT '所属会话',
+    role VARCHAR(20) NOT NULL COMMENT 'system/user/assistant',
+    content LONGTEXT NOT NULL COMMENT '消息内容',
+    status VARCHAR(20) NOT NULL DEFAULT 'COMPLETED'
+        COMMENT 'STREAMING/COMPLETED/FAILED/CANCELLED',
+    prompt_tokens INT DEFAULT NULL,
+    completion_tokens INT DEFAULT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    PRIMARY KEY (id),
+
+    INDEX idx_conversation_message (conversation_id, id),
+
+    CONSTRAINT fk_message_conversation
+        FOREIGN KEY (conversation_id)
+        REFERENCES conversation(id)
+        ON DELETE CASCADE
+
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

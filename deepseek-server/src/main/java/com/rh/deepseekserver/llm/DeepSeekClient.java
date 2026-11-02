@@ -1,0 +1,155 @@
+package com.rh.deepseekserver.llm;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+@Component
+public class DeepSeekClient {
+
+    private final WebClient webClient;
+    private final String model;
+
+    public DeepSeekClient(
+            WebClient deepSeekWebClient,
+            @Value("${deepseek.model}") String model) {
+        this.webClient = deepSeekWebClient;
+        this.model = model;
+    }
+
+
+    /**
+     * 同步模式 一次性返回全部内容
+     * @param message
+     * @return
+     */
+    public String chat(String message) {
+        /*  messages：发送给模型的消息数组，可以包含 system、user、assistant 等角色。
+            thinking：控制是否启用思考模式。
+            choices[0].message.content：从非流式响应中提取模型的最终回答。
+            */
+        Map<String, Object> request = Map.of(
+                "model", model,
+                "messages", List.of(
+                        Map.of(
+                                "role", "system",
+                                "content", "你是一个专业的AI助手"
+                        ),
+                        Map.of(
+                                "role", "user",
+                                "content", message
+                        )
+                ),
+                "thinking", Map.of("type", "disabled"),
+                "stream", false
+        );
+
+        JsonNode response = webClient.post()
+                .uri("/chat/completions")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(JsonNode.class)
+                .block(Duration.ofSeconds(120)); // .block() 是为了让第一版同步接口简单易懂。后续开发流式接口时，我们会改用响应式数据流，而不是阻塞等待完整答案
+
+        if (response == null) {
+            throw new IllegalStateException(
+                    "DeepSeek 返回空响应");
+        }
+
+        return response.path("choices")
+                .path(0)
+                .path("message")
+                .path("content")
+                .asText();
+    }
+
+    /**
+     * 流式模式  消息进行增量显示
+     * @param message
+     * @return
+     */
+    public Flux<String> streamChat(String message) {
+
+        Map<String, Object> request = Map.of(
+                "model", model,
+                "messages", List.of(
+                        Map.of(
+                                "role", "user",
+                                "content", message
+                        )
+                ),
+                "thinking", Map.of("type", "disabled"),
+                "stream", true
+        );
+
+        return webClient.post()
+                .uri("/chat/completions")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToFlux(String.class)
+                .filter(data -> !data.equals("[DONE]"))
+                .map(data -> {
+                    try {
+                        JsonNode json = new ObjectMapper()
+                                .readTree(data);
+
+                        return json.path("choices")
+                                .path(0)
+                                .path("delta")
+                                .path("content")
+                                .asText("");
+                    } catch (JsonProcessingException e) {
+                        throw new IllegalStateException(
+                                "解析 DeepSeek 响应失败", e);
+                    }
+                })
+                .filter(content -> !content.isEmpty());
+    }
+
+
+    /**
+     * 实现多轮上下文管理
+     * @param messagese
+     * @return
+     */
+    public Flux<String> streamChat(List<Map<String, String>> messagese) {
+
+        Map<String, Object> request = Map.of(
+                "model", model,
+                "messages", messagese,
+                "thinking", Map.of("type", "disabled"),
+                "stream", true
+        );
+
+        return webClient.post()
+                .uri("/chat/completions")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToFlux(String.class)
+                .filter(data -> !data.equals("[DONE]"))
+                .map(data -> {
+                    try {
+                        JsonNode json = new ObjectMapper()
+                                .readTree(data);
+
+                        return json.path("choices")
+                                .path(0)
+                                .path("delta")
+                                .path("content")
+                                .asText("");
+                    } catch (JsonProcessingException e) {
+                        throw new IllegalStateException(
+                                "解析 DeepSeek 响应失败", e);
+                    }
+                })
+                .filter(content -> !content.isEmpty());
+    }
+}
