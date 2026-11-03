@@ -1,7 +1,8 @@
+import { apiFetch } from './http'
 const BASE_URL = '/api';
 
 async function request(url, options = {}) {
-  const response = await fetch(`${BASE_URL}${url}`, options);
+  const response = await apiFetch(`${BASE_URL}${url}`, options);
 
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);

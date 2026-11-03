@@ -3,9 +3,9 @@ package com.rh.deepseekserver.service;
 import com.rh.deepseekserver.context.ContextBuilder;
 import com.rh.deepseekserver.entity.ChatMessage;
 import com.rh.deepseekserver.llm.DeepSeekClient;
-import jakarta.validation.constraints.NotBlank;
-import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
 
@@ -16,94 +16,137 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class ChatService {
 
+    private static final int INPUT_BUDGET = 6000;
+
     private final DeepSeekClient deepSeekClient;
     private final ChatMessageService messageService;
     private final ContextBuilder contextBuilder;
+    private final ConversationService conversationService;
 
-    public ChatService(DeepSeekClient deepSeekClient, ChatMessageService messageService, ContextBuilder contextBuilder) {
+    public ChatService(
+            DeepSeekClient deepSeekClient,
+            ChatMessageService messageService,
+            ContextBuilder contextBuilder,
+            ConversationService conversationService
+    ) {
         this.deepSeekClient = deepSeekClient;
         this.messageService = messageService;
         this.contextBuilder = contextBuilder;
-    }
-
-    public String chat(String message) {
-        return deepSeekClient.chat(message);
-    }
-
-    public Flux<String> streamChat(@NotBlank String message) {
-        return deepSeekClient.streamChat(message);
+        this.conversationService = conversationService;
     }
 
     /**
-     * 流式 核心实现
-     * @param conversationId
-     * @param message
-     * @return
+     * 多用户流式聊天入口
      */
     public Flux<String> streamChat(
+            Long userId,
             Long conversationId,
-            String message) {
-        int inputBudget = 6000;
-        return Flux.defer(() -> { //Flux.defer() 保证在订阅时才创建消息，避免尚未执行请求就产生数据库记录
-//////////////////////////////////////////////////////////////////////////////////////////////
-            // ContextBuilder构建  多轮对话上下文管理
-            // 1. 查询历史消息
-            List<ChatMessage> history =
-                    messageService.list(conversationId);
+            String message
+    ) {
+        // 注意：这里的 userId 必须来自已验证的 JWT 身份
+        if (userId == null) {
+            throw new IllegalArgumentException("用户ID 不能为空");
+        }
 
-            // 2. 构建上下文
-            List<Map<String, String>> messages =
-                    contextBuilder.build(history, message, inputBudget);
-//////////////////////////////////////////////////////////////////////////////////////////////
-            // 1. 保存用户消息
-            messageService.save(
-                    conversationId,
-                    "user",
-                    message,
-                    "COMPLETED"
+        // 在返回 Flux 之前检查归属。
+        // 适合由 MVC Controller 同步调用，以便返回 HTTP 404。
+        if (!conversationService.existsOwned(userId, conversationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "会话不存在"
             );
+        }
 
-            // 2. 创建 AI 消息
-            var assistant = messageService.save(
-                    conversationId,
-                    "assistant",
-                    "",
-                    "STREAMING"
+        return Flux.defer(() ->
+                doStreamChat(conversationId, message)
+        );
+    }
+
+    /**
+     * 原有流式生成逻辑
+     */
+    private Flux<String> doStreamChat(
+            Long conversationId,
+            String message
+    ) {
+        // 1. 查询历史消息
+        List<ChatMessage> history =
+                messageService.list(conversationId);
+
+        // 2. 构建上下文
+        List<Map<String, String>> messages =
+                contextBuilder.build(
+                        history,
+                        message,
+                        INPUT_BUDGET
+                );
+
+        // 3. 保存用户消息
+        messageService.save(
+                conversationId,
+                "user",
+                message,
+                "COMPLETED"
+        );
+
+        // 4. 创建 AI 消息
+        ChatMessage assistant = messageService.save(
+                conversationId,
+                "assistant",
+                "",
+                "STREAMING"
+        );
+
+        // 每个订阅独立维护缓冲区与最终状态
+        StringBuilder buffer = new StringBuilder();
+        AtomicBoolean finalized = new AtomicBoolean(false);
+
+        // 5. 调用 DeepSeek
+        return deepSeekClient.streamChat(messages)
+                .doOnNext(buffer::append)
+                .doOnComplete(() ->
+                        finalizeMessage(
+                                assistant.getId(),
+                                buffer,
+                                finalized,
+                                "COMPLETED"
+                        )
+                )
+                .doOnError(error ->
+                        finalizeMessage(
+                                assistant.getId(),
+                                buffer,
+                                finalized,
+                                "FAILED"
+                        )
+                )
+                .doFinally(signal -> {
+                    if (signal == SignalType.CANCEL) {
+                        finalizeMessage(
+                                assistant.getId(),
+                                buffer,
+                                finalized,
+                                "CANCELLED"
+                        );
+                    }
+                });
+    }
+
+    /**
+     * 保证同一次生成最多执行一次最终状态更新
+     */
+    private void finalizeMessage(
+            Long messageId,
+            StringBuilder buffer,
+            AtomicBoolean finalized,
+            String status
+    ) {
+        if (finalized.compareAndSet(false, true)) {
+            messageService.update(
+                    messageId,
+                    buffer.toString(),
+                    status
             );
-
-            StringBuilder buffer = new StringBuilder();
-            AtomicBoolean finalized = new AtomicBoolean();
-
-            return deepSeekClient.streamChat(messages)
-                    .doOnNext(buffer::append)
-                    .doOnComplete(() -> {
-                        if (finalized.compareAndSet(false, true)) {
-                            messageService.update(
-                                    assistant.getId(),
-                                    buffer.toString(),
-                                    "COMPLETED"
-                            );
-                        }
-                    })
-                    .doOnError(error -> {
-                        if (finalized.compareAndSet(false, true)) {
-                            messageService.update(
-                                    assistant.getId(),
-                                    buffer.toString(),
-                                    "FAILED"
-                            );
-                        }
-                    })
-                    .doFinally(signal -> {
-                        if (signal == SignalType.CANCEL
-                                && finalized.compareAndSet(false, true)) {
-                            messageService.update(
-                                    assistant.getId(),
-                                    buffer.toString(),
-                                    "CANCELLED"
-                            );
-                        }
-                    });
-        });
+        }
     }
 }

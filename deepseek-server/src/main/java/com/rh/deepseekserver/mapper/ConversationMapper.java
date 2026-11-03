@@ -19,34 +19,44 @@ public interface ConversationMapper {
     int insert(Conversation conversation);
 
     @Select("""
-        SELECT id, user_id, title, model,
-               created_at, updated_at
-        FROM conversation
-        WHERE id = #{id}
-        """)
-    Conversation findById(Long id);
+    SELECT id, user_id AS userId, title, model,
+           created_at AS createdAt,
+           updated_at AS updatedAt
+    FROM conversation
+    WHERE id = #{id} AND user_id = #{userId}
+    """)
+    Conversation findOwned(
+            @Param("id") Long id,
+            @Param("userId") Long userId
+    );
 
     @Select("""
-        SELECT id, title, model,
-               created_at, updated_at
-        FROM conversation
-        ORDER BY updated_at DESC, id DESC
-        """)
-    List<Conversation> findAll();
-
-    @Delete("""
-        DELETE FROM conversation
-        WHERE id = #{id}
-        """)
-    int deleteById(Long id);
+    SELECT id, user_id AS userId, title, model,
+           created_at AS createdAt,
+           updated_at AS updatedAt
+    FROM conversation
+    WHERE user_id = #{userId}
+    ORDER BY updated_at DESC
+    """)
+    List<Conversation> listOwned(@Param("userId") Long userId);
 
     @Update("""
     UPDATE conversation
     SET title = #{title}
-    WHERE id = #{id}
+    WHERE id = #{id} AND user_id = #{userId}
     """)
-    int updateTitle(
+    int renameOwned(
             @Param("id") Long id,
+            @Param("userId") Long userId,
             @Param("title") String title
+    );
+
+    @Delete("""
+    DELETE FROM conversation
+    WHERE id = #{id} AND user_id = #{userId}
+    """)
+    int deleteOwned(
+            @Param("id") Long id,
+            @Param("userId") Long userId
     );
 }
