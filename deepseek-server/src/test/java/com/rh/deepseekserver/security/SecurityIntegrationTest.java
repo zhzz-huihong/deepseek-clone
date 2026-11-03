@@ -99,7 +99,7 @@ class SecurityIntegrationTest {
         when(userMapper.findById(1L))
                 .thenReturn(enabledUser);
 
-        when(conversationService.list())
+        when(conversationService.list(1L))
                 .thenReturn(List.of());
 
         mockMvc.perform(get(BASE_URL)
@@ -108,7 +108,7 @@ class SecurityIntegrationTest {
                 .andExpect(content().json("[]"));
 
         verify(userMapper).findById(1L);
-        verify(conversationService).list();
+        verify(conversationService).list(1L);
     }
 
     @Test

@@ -134,7 +134,14 @@ public class DeepSeekClient {
                 .bodyValue(request)
                 .retrieve()
                 .bodyToFlux(String.class)
-                .filter(data -> !data.equals("[DONE]"))
+                // 收到 [DONE] 后立即完成当前 Flux
+                .takeUntil(data ->
+                        "[DONE]".equals(data.trim())
+                )
+                // takeUntil 会包含终止元素，因此再将它过滤掉
+                .filter(data ->
+                        !"[DONE]".equals(data.trim())
+                )
                 .map(data -> {
                     try {
                         JsonNode json = new ObjectMapper()

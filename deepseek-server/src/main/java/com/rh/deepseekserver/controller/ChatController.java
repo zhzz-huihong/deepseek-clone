@@ -1,6 +1,7 @@
 package com.rh.deepseekserver.controller;
 
 import com.rh.deepseekserver.dto.ChatRequest;
+import com.rh.deepseekserver.security.CurrentUser;
 import com.rh.deepseekserver.service.ChatService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
@@ -18,17 +19,6 @@ public class ChatController {
     public ChatController(ChatService chatService) {
         this.chatService = chatService;
     }
-
-    @PostMapping
-    public Map<String, String> chat(
-            @Valid @RequestBody ChatRequest request) {
-
-        String answer = chatService.chat(
-                request.message());
-
-        return Map.of("answer", answer);
-    }
-
     @PostMapping(
             value = "/stream",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE
@@ -36,7 +26,7 @@ public class ChatController {
     public Flux<String> streamChat(
             @Valid @RequestBody ChatRequest request) {
 
-        return chatService.streamChat(request.conversationId(), request.message().trim())
+        return chatService.streamChat(CurrentUser.id(),request.conversationId(), request.message().trim())
                 .concatWithValues("[DONE]");
     }
 }

@@ -4,6 +4,7 @@ import com.rh.deepseekserver.dto.ConversationRequest;
 import com.rh.deepseekserver.entity.ChatMessage;
 import com.rh.deepseekserver.entity.Conversation;
 import com.rh.deepseekserver.mapper.ConversationMapper;
+import com.rh.deepseekserver.security.CurrentUser;
 import com.rh.deepseekserver.service.ChatMessageService;
 import com.rh.deepseekserver.service.ConversationService;
 import jakarta.validation.Valid;
@@ -19,12 +20,10 @@ import java.util.Map;
 public class ConversationController {
 
     private final ConversationService service;
-    private final ConversationMapper conversationMapper;
     private final ChatMessageService chatMessageService;
 
-    public ConversationController(ConversationService service, ConversationMapper conversationMapper, ChatMessageService chatMessageService) {
+    public ConversationController(ConversationService service, ChatMessageService chatMessageService) {
         this.service = service;
-        this.conversationMapper = conversationMapper;
         this.chatMessageService = chatMessageService;
     }
 
@@ -35,12 +34,12 @@ public class ConversationController {
      */
     @PostMapping
     public Conversation create( @Valid @RequestBody ConversationRequest request) {
-        return service.create(request.title().trim());
+        return service.create(CurrentUser.id(), request.title().trim());
     }
 
     @GetMapping
     public List<Conversation> list() {
-        return service.list();
+        return service.list(CurrentUser.id());
     }
 
     @PatchMapping("/{id}")
@@ -50,7 +49,7 @@ public class ConversationController {
             Long id,
             @Valid @RequestBody ConversationRequest request) {
 
-        boolean updated = service.rename(id, request.title().trim());
+        boolean updated = service.rename(CurrentUser.id(),id, request.title().trim());
         return updated
                 ? ResponseEntity.noContent().build()
                 : ResponseEntity.notFound().build();
@@ -61,7 +60,7 @@ public class ConversationController {
             @PathVariable
             @Positive(message = "会话 ID 必须大于 0")
             Long id) {
-        boolean deleted = service.delete(id);
+        boolean deleted = service.delete(CurrentUser.id(),id);
         return deleted
                 ? ResponseEntity.noContent().build()
                 : ResponseEntity.notFound().build();
@@ -72,8 +71,7 @@ public class ConversationController {
             @PathVariable
             @Positive(message = "会话 ID 必须大于 0")
             Long id) {
-
-        if (conversationMapper.findById(id) == null) {
+        if (!service.existsOwned(CurrentUser.id(),id)) {
             return ResponseEntity.notFound().build();
         }
 
