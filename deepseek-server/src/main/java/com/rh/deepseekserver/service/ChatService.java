@@ -22,17 +22,20 @@ public class ChatService {
     private final ChatMessageService messageService;
     private final ContextBuilder contextBuilder;
     private final ConversationService conversationService;
+    private final ConversationStreamGuard streamGuard;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChatService.class);
 
     public ChatService(
             DeepSeekClient deepSeekClient,
             ChatMessageService messageService,
             ContextBuilder contextBuilder,
-            ConversationService conversationService
+            ConversationService conversationService, ConversationStreamGuard streamGuard
     ) {
         this.deepSeekClient = deepSeekClient;
         this.messageService = messageService;
         this.contextBuilder = contextBuilder;
         this.conversationService = conversationService;
+        this.streamGuard = streamGuard;
     }
 
     /**
@@ -57,9 +60,19 @@ public class ChatService {
             );
         }
 
+        // 在返回 Flux 前获取生成权，以便同步返回 409
+        if (!streamGuard.tryAcquire(conversationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "该会话正在生成回答，请稍后重试"
+            );
+        }
+
         return Flux.defer(() ->
                 doStreamChat(conversationId, message)
-        );
+        ).doFinally(signal -> {
+            streamGuard.release(conversationId);
+        });
     }
 
     /**
@@ -141,11 +154,23 @@ public class ChatService {
             AtomicBoolean finalized,
             String status
     ) {
-        if (finalized.compareAndSet(false, true)) {
+
+        if (!finalized.compareAndSet(false, true)) {
+            return;
+        }
+
+        try {
             messageService.update(
                     messageId,
                     buffer.toString(),
                     status
+            );
+        } catch (Exception e) {
+            log.error(
+                    "AI 消息状态更新失败，messageId={}, status={}",
+                    messageId,
+                    status,
+                    e
             );
         }
     }

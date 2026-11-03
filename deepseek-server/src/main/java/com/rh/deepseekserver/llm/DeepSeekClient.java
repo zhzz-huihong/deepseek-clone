@@ -133,6 +133,13 @@ public class DeepSeekClient {
                 .uri("/chat/completions")
                 .bodyValue(request)
                 .retrieve()
+                .onStatus(
+                        status -> status.value() == 401,
+                        response -> response.bodyToMono(String.class)
+                                .map(body -> new IllegalStateException(
+                                        "DeepSeek API 认证失败，请检查 DEEPSEEK_API_KEY"
+                                ))
+                )
                 .bodyToFlux(String.class)
                 // 收到 [DONE] 后立即完成当前 Flux
                 .takeUntil(data ->

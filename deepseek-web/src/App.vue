@@ -24,6 +24,8 @@ const currentUsername = ref("");
 let abortController = null;
 let selectionVersion = 0;
 let sendingVersion = 0;
+let authVersion = 0
+let conversationLoadVersion = 0
 
 function scrollToBottom() {
   nextTick(() => {
@@ -34,21 +36,41 @@ function scrollToBottom() {
 }
 
 function stopGeneration() {
-  if (loading.value) {
-    const last = messages.value[messages.value.length - 1];
-    if (last?.role === "assistant" && last.status === "STREAMING")
-      last.status = "CANCELLED";
+  const last = messages.value[messages.value.length - 1]
+
+  if (
+    loading.value &&
+    last?.role === 'assistant' &&
+    last.status === 'STREAMING'
+  ) {
+    last.status = 'CANCELLED'
   }
+
+  ++sendingVersion
+
   if (abortController) {
-    abortController.abort();
-    abortController = null;
+    abortController.abort()
+    abortController = null
   }
-  sendingVersion++;
-  loading.value = false;
+
+  loading.value = false
 }
 
 async function loadConversations() {
-  conversations.value = await getConversations();
+  const version = ++conversationLoadVersion
+  const currentAuthVersion = authVersion
+
+  const result = await getConversations()
+
+  if (
+    version !== conversationLoadVersion ||
+    currentAuthVersion !== authVersion ||
+    !authenticated.value
+  ) {
+    return
+  }
+
+  conversations.value = result
 }
 
 async function selectConversation(id) {
@@ -76,42 +98,123 @@ async function selectConversation(id) {
 }
 
 async function newConversation() {
-  stopGeneration();
+  stopGeneration()
+
+  // stopGeneration 已经递增 sendingVersion
+  const version = sendingVersion
+  const currentAuthVersion = authVersion
+
   try {
-    const conversation = await createConversation();
-    await loadConversations();
-    await selectConversation(conversation.id);
+    const conversation = await createConversation()
+
+    if (
+      version !== sendingVersion ||
+      currentAuthVersion !== authVersion ||
+      !authenticated.value
+    ) {
+      return
+    }
+
+    await loadConversations()
+
+    if (
+      version !== sendingVersion ||
+      currentAuthVersion !== authVersion ||
+      !authenticated.value
+    ) {
+      return
+    }
+
+    await selectConversation(conversation.id)
   } catch (error) {
-    errorMessage.value = `新建会话失败：${error.message}`;
+    if (
+      version === sendingVersion &&
+      currentAuthVersion === authVersion &&
+      authenticated.value
+    ) {
+      errorMessage.value =
+        `创建会话失败：${error.message}`
+    }
   }
 }
 
 async function removeConversation(id) {
-  if (!window.confirm("确定删除该会话及其聊天记录吗？")) return;
-  if (activeConversationId.value === id) stopGeneration();
+  if (!window.confirm('确定删除该会话及其聊天记录吗？')) {
+    return
+  }
+
+  if (activeConversationId.value === id) {
+    stopGeneration()
+  }
+
+  const currentAuthVersion = authVersion
+
   try {
-    await deleteConversation(id);
-    await loadConversations();
+    await deleteConversation(id)
+
+    if (
+      currentAuthVersion !== authVersion ||
+      !authenticated.value
+    ) {
+      return
+    }
+
+    conversations.value = conversations.value.filter(
+      item => item.id !== id
+    )
+
     if (activeConversationId.value === id) {
-      ++selectionVersion;
-      activeConversationId.value = null;
-      messages.value = [];
-      localStorage.removeItem("activeConversationId");
+      ++selectionVersion
+      activeConversationId.value = null
+      messages.value = []
+      localStorage.removeItem('activeConversationId')
     }
   } catch (error) {
-    errorMessage.value = `删除会话失败：${error.message}`;
+    if (currentAuthVersion === authVersion) {
+      errorMessage.value =
+        `删除会话失败：${error.message}`
+    }
   }
 }
 
 async function editConversation(id) {
-  const current = conversations.value.find((item) => item.id === id);
-  const title = window.prompt("请输入新会话名称", current?.title ?? "");
-  if (title === null || !title.trim()) return;
+  const current = conversations.value.find(
+    item => item.id === id
+  )
+
+  const title = window.prompt(
+    '请输入新会话名称',
+    current?.title ?? ''
+  )
+
+  if (title === null || !title.trim()) {
+    return
+  }
+
+  const currentAuthVersion = authVersion
+
   try {
-    await renameConversation(id, title.trim());
-    await loadConversations();
+    await renameConversation(id, title.trim())
+
+    if (
+      currentAuthVersion !== authVersion ||
+      !authenticated.value
+    ) {
+      return
+    }
+
+    const item = conversations.value.find(
+      conversation => conversation.id === id
+    )
+
+    if (item) {
+      item.title = title.trim()
+    }
   } catch (error) {
-    errorMessage.value = `重命名失败：${error.message}`;
+    if (currentAuthVersion === authVersion) {
+      errorMessage.value =
+        `重命名失败：${error.message}`
+    }
   }
 }
 
@@ -141,27 +244,48 @@ function parseSseEvent(raw, onEvent) {
 }
 
 async function send() {
-  const userMessage = question.value.trim();
-  if (!userMessage || loading.value) return;
-  errorMessage.value = "";
+  const userMessage = question.value.trim()
 
+  if (!userMessage || loading.value || !authenticated.value) return
+
+  loading.value = true
+  errorMessage.value = ''
+
+  const version = ++sendingVersion
+  const currentAuthVersion = authVersion
   // 没有会话时自动创建，避免传递 null conversationId。
   if (activeConversationId.value == null) {
     try {
-      const conversation = await createConversation();
-      await loadConversations();
-      await selectConversation(conversation.id);
+      const conversation = await createConversation()
+
+      if (
+        version !== sendingVersion ||
+        currentAuthVersion !== authVersion
+      ) return
+
+      await loadConversations()
+
+      if (
+        version !== sendingVersion ||
+        currentAuthVersion !== authVersion
+      ) return
+
+      ++selectionVersion
+      activeConversationId.value = conversation.id
+      messages.value = []
+
     } catch (error) {
-      errorMessage.value = `创建会话失败：${error.message}`;
-      return;
+      if (version === sendingVersion) {
+        errorMessage.value = `创建会话失败：${error.message}`
+        loading.value = false
+      }
+      return
     }
   }
 
   const conversationId = activeConversationId.value;
-  const version = ++sendingVersion;
   const controller = new AbortController();
   abortController = controller;
-  loading.value = true;
   question.value = "";
 
   messages.value.push({
@@ -193,8 +317,16 @@ async function send() {
       }),
       signal: controller.signal,
     });
+    if (response.status === 409) {
+      throw new Error('当前会话正在生成回答，请稍后重试')
+    }
+
+    if (response.status === 404) {
+      throw new Error('会话不存在或无权访问')
+    }
+
     if (!response.ok || !response.body) {
-      throw new Error(`请求失败：HTTP ${response.status}`);
+      throw new Error(`请求失败：HTTP ${response.status}`)
     }
 
     const reader = response.body.getReader();
@@ -253,23 +385,44 @@ async function send() {
   }
 }
 
-function handleLoginSuccess(user) {
-  currentUsername.value = user.username;
-  authenticated.value = true;
+async function handleLoginSuccess(user) {
+  ++authVersion
+  ++conversationLoadVersion
+  ++selectionVersion
 
-  // 调用现有的会话列表加载方法
-  loadConversations();
+  currentUsername.value = user.username
+  authenticated.value = true
+
+  conversations.value = []
+  messages.value = []
+  activeConversationId.value = null
+  errorMessage.value = ''
+
+  try {
+    await loadConversations()
+  } catch (error) {
+    errorMessage.value = `加载会话失败：${error.message}`
+  }
 }
 
 function handleLogout() {
-  clearToken();
-  authenticated.value = false;
-  currentUsername.value = "";
+  ++authVersion
+  ++conversationLoadVersion
+  ++selectionVersion
 
-  // 清除上一用户的聊天数据
-  conversations.value = [];
-  messages.value = [];
-  activeConversationId.value = null;
+  stopGeneration()
+  clearToken()
+
+  authenticated.value = false
+  currentUsername.value = ''
+
+  conversations.value = []
+  messages.value = []
+  activeConversationId.value = null
+  question.value = ''
+  errorMessage.value = ''
+
+  localStorage.removeItem('activeConversationId')
 }
 
 function handleAuthExpired() {
@@ -277,26 +430,60 @@ function handleAuthExpired() {
 }
 
 onMounted(async () => {
-  window.addEventListener("auth-expired", handleAuthExpired);
+  window.addEventListener(
+    'auth-expired',
+    handleAuthExpired
+  )
 
   if (!authenticated.value) {
-    return;
+    return
   }
+
+  const currentAuthVersion = authVersion
 
   try {
-    await loadConversations();
+    await loadConversations()
 
-    const savedId = Number(localStorage.getItem("activeConversationId"));
+    if (
+      currentAuthVersion !== authVersion ||
+      !authenticated.value
+    ) {
+      return
+    }
 
-    if (savedId && conversations.value.some((item) => item.id === savedId)) {
-      await selectConversation(savedId);
-    } else {
-      localStorage.removeItem("activeConversationId");
+    const savedId = Number(
+      localStorage.getItem('activeConversationId')
+    )
+
+    const conversationExists =
+      savedId &&
+      conversations.value.some(
+        item => item.id === savedId
+      )
+
+    if (!conversationExists) {
+      localStorage.removeItem('activeConversationId')
+      return
+    }
+
+    await selectConversation(savedId)
+
+    if (
+      currentAuthVersion !== authVersion ||
+      !authenticated.value
+    ) {
+      return
     }
   } catch (error) {
-    errorMessage.value = `获取会话列表失败：${error.message}`;
+    if (
+      currentAuthVersion === authVersion &&
+      authenticated.value
+    ) {
+      errorMessage.value =
+        `获取会话列表失败：${error.message}`
+    }
   }
-});
+})
 onBeforeUnmount(() => {
   stopGeneration();
   window.removeEventListener("auth-expired", handleAuthExpired);
@@ -314,7 +501,7 @@ onBeforeUnmount(() => {
         <h2>DeepSeek Clone</h2>
         <span class="subtitle">{{
           activeConversationId ? `会话 #${activeConversationId}` : "新对话"
-          }}</span>
+        }}</span>
         <div class="header-actions">
           <span v-if="currentUsername" class="username">
             {{ currentUsername }}
