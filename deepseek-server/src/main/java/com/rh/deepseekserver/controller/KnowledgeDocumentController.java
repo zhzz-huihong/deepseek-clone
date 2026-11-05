@@ -75,18 +75,6 @@ public class KnowledgeDocumentController {
         return KnowledgeDocumentResponse.from(service.get(CurrentUser.id(), id));
     }
 
-    /**
-     * 删除文档
-     */
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(
-            @PathVariable @Positive Long id
-    ) {
-        service.delete(CurrentUser.id(), id);
-
-        return ResponseEntity.noContent().build();
-    }
-
     @PostMapping("/{id}/process")
     public ResponseEntity<Map<String, Object>> process(
             @PathVariable @Positive Long id

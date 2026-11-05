@@ -30,6 +30,11 @@ app:
     secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
   knowledge:
     storage-path: ./uploads/knowledge
+    delete:
+      batch-size: 10
+      lease-seconds: 300
+      fixed-delay-ms: 30000
+      max-attempts: 8
   embedding:
     base-url: https://maas.qianwenaiapi.com/compatible-mode/v1
     api-key: ${QWEN_EMBEDDING_API_KEY:sk-ws-H.YRHEXHP.gWoX.MEUCIG4iVXcM9Wroa4HEY6O_io-8KrpA9yNOYcG0uirSt35lAiEA1VicWZalrvGhvFtJK_J7yeEZCMsR9EVwvvhcFu5a_cE}

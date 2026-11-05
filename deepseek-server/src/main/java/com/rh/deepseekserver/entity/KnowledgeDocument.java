@@ -13,6 +13,32 @@ public class KnowledgeDocument {
     private String status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    /**
+     * 删除任务状态：
+     * NONE / PENDING / RUNNING / RETRY / SUCCEEDED / DEAD
+     */
+    private String deleteStatus;
+
+    /**
+     * 软删除时间，null 表示未删除
+     */
+    private LocalDateTime deletedAt;
+
+    public String getDeleteStatus() {
+        return deleteStatus;
+    }
+
+    public void setDeleteStatus(String deleteStatus) {
+        this.deleteStatus = deleteStatus;
+    }
+
+    public LocalDateTime getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(LocalDateTime deletedAt) {
+        this.deletedAt = deletedAt;
+    }
 
     public Long getId() {
         return id;

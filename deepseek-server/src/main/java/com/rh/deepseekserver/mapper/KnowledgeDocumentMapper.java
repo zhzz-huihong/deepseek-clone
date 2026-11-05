@@ -29,11 +29,14 @@ public interface KnowledgeDocumentMapper {
             storage_path AS storagePath,
             file_size AS fileSize,
             status,
+            delete_status AS deleteStatus,
+            deleted_at AS deletedAt,
             created_at AS createdAt,
             updated_at AS updatedAt
         FROM knowledge_document
         WHERE id = #{id}
           AND user_id = #{userId}
+          AND deleted_at IS NULL
         """)
     KnowledgeDocument findOwned(
             @Param("id") Long id,
@@ -48,10 +51,13 @@ public interface KnowledgeDocumentMapper {
             storage_path AS storagePath,
             file_size AS fileSize,
             status,
+            delete_status AS deleteStatus,
+            deleted_at AS deletedAt,
             created_at AS createdAt,
             updated_at AS updatedAt
         FROM knowledge_document
         WHERE user_id = #{userId}
+            AND deleted_at IS NULL
         ORDER BY created_at DESC, id DESC
         """)
     List<KnowledgeDocument> listOwned(
@@ -63,6 +69,7 @@ public interface KnowledgeDocumentMapper {
         SET status = #{status}
         WHERE id = #{id}
           AND user_id = #{userId}
+          AND deleted_at IS NULL
         """)
     int updateStatus(
             @Param("id") Long id,
@@ -85,6 +92,7 @@ public interface KnowledgeDocumentMapper {
     SET status = 'PROCESSING'
     WHERE id = #{id}
       AND user_id = #{userId}
+      AND deleted_at IS NULL
       AND status IN ('UPLOADED', 'FAILED')
     """)
     int acquireProcessing(

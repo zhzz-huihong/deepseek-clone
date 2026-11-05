@@ -51,17 +51,21 @@ public interface KnowledgeChunkMapper {
 
 
     @Select("""
-    SELECT
-        id,
-        document_id AS documentId,
-        user_id AS userId,
-        chunk_index AS chunkIndex,
-        content,
-        char_count AS charCount,
-        created_at AS createdAt
-    FROM knowledge_chunk
-    WHERE id = #{chunkId}
-      AND user_id = #{userId}
+        SELECT
+                c.id,
+                c.document_id AS documentId,
+                c.user_id AS userId,
+                c.chunk_index AS chunkIndex,
+                c.content,
+                c.char_count AS charCount,
+                c.created_at AS createdAt
+            FROM knowledge_chunk c
+            INNER JOIN knowledge_document d
+                ON d.id = c.document_id
+               AND d.user_id = c.user_id
+            WHERE c.id = #{chunkId}
+              AND c.user_id = #{userId}
+              AND d.deleted_at IS NULL
     """)
     KnowledgeChunk findOwnedById(
             @Param("userId") Long userId,
