@@ -23,17 +23,19 @@ public class KnowledgeVectorService {
     private final KnowledgeEmbeddingService embeddingService;
     private final KnowledgeChunkMapper chunkMapper;
     private final QdrantVectorStore vectorStore;
+    private final KnowledgeVectorIndexFinalizer knowledgeVectorIndexFinalizer;
 
     public KnowledgeVectorService(
             KnowledgeDocumentService documentService,
             KnowledgeEmbeddingService embeddingService,
             KnowledgeChunkMapper chunkMapper,
-            QdrantVectorStore vectorStore
+            QdrantVectorStore vectorStore, KnowledgeVectorIndexFinalizer knowledgeVectorIndexFinalizer
     ) {
         this.documentService = documentService;
         this.embeddingService = embeddingService;
         this.chunkMapper = chunkMapper;
         this.vectorStore = vectorStore;
+        this.knowledgeVectorIndexFinalizer = knowledgeVectorIndexFinalizer;
     }
 
     public record IndexResult(
@@ -80,17 +82,16 @@ public class KnowledgeVectorService {
         // 确保 Collection 已创建
         vectorStore.ensureCollection();
 
-        // 先删除旧索引，避免重新解析后遗留旧 Chunk
-        vectorStore.deleteByDocument(
-                userId, documentId);
-
-        // 再写入新向量
-        vectorStore.upsert(embeddings);
+        int count = knowledgeVectorIndexFinalizer.finalizeIndex(
+                userId,
+                documentId,
+                embeddings
+        );
 
         return new IndexResult(
                 documentId,
                 "INDEXED",
-                embeddings.size()
+                count
         );
     }
 

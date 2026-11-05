@@ -102,11 +102,11 @@ winget install Docker.DockerDesktop
 
 
 docker运行实例 qdrant
-docker run -d `
-  --name deepseek-qdrant `
-  -p 127.0.0.1:16333:6333 `
-  -p 127.0.0.1:16334:6334 `
-  -v qdrant_storage:/qdrant/storage `
+docker run -d  
+  --name deepseek-qdrant  
+  -p 127.0.0.1:16333:6333  
+  -p 127.0.0.1:16334:6334  
+  -v qdrant_storage:/qdrant/storage  
   qdrant/qdrant
 
 docker ps -a --filter "name=deepseek-qdrant"
@@ -181,49 +181,41 @@ CREATE TABLE app_user (
     UNIQUE KEY uk_app_user_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE IF NOT EXISTS knowledge_document (
-    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '文档ID',
+CREATE TABLE  knowledge_document  (
+   id  bigint NOT NULL AUTO_INCREMENT COMMENT '文档ID',
+   user_id  bigint NOT NULL COMMENT '所属用户ID',
+   filename  varchar(255) NOT NULL COMMENT '原始文件名称',
+   storage_path  varchar(1024) NOT NULL COMMENT '服务器文件存储路径',
+   file_size  bigint NOT NULL COMMENT '文件大小，字节',
+   status  varchar(20) NOT NULL DEFAULT 'UPLOADED' COMMENT 'UPLOADED/PROCESSING/READY/FAILED',
+   created_at  datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '上传时间',
+   updated_at  datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+   deleted_at  datetime(3) DEFAULT NULL COMMENT 'logical deletion timestamp',
+   delete_status  varchar(20) NOT NULL DEFAULT 'NONE' COMMENT 'NONE/PENDING/RUNNING/RETRY/SUCCEEDED/DEAD',
+  PRIMARY KEY ( id ),
+  KEY  idx_knowledge_document_user_created  ( user_id , created_at ),
+  KEY  idx_knowledge_document_user_status  ( user_id , status ),
+  KEY  idx_document_delete_schedule  ( delete_status , deleted_at )
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG知识库文档表'
+
+CREATE TABLE knowledge_chunk (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    document_id BIGINT NOT NULL COMMENT '所属文档ID',
     user_id BIGINT NOT NULL COMMENT '所属用户ID',
-    filename VARCHAR(255) NOT NULL COMMENT '原始文件名称',
-    storage_path VARCHAR(1024) NOT NULL COMMENT '服务器文件存储路径',
-    file_size BIGINT NOT NULL COMMENT '文件大小，字节',
-    status VARCHAR(20) NOT NULL DEFAULT 'UPLOADED'
-        COMMENT 'UPLOADED/PROCESSING/READY/FAILED',
-    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-        COMMENT '上传时间',
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-        ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+    chunk_index INT NOT NULL COMMENT '分块序号，从0开始',
+    content TEXT NOT NULL COMMENT '分块文本',
+    char_count INT NOT NULL COMMENT '字符数',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
     PRIMARY KEY (id),
+    UNIQUE KEY uk_document_chunk (document_id, chunk_index),
+    KEY idx_chunk_user_document (user_id, document_id),
 
-    KEY idx_knowledge_document_user_created (user_id, created_at),
-
-    KEY idx_knowledge_document_user_status (user_id, status)
-
+    CONSTRAINT fk_chunk_document
+        FOREIGN KEY (document_id)
+        REFERENCES knowledge_document(id)
+        ON DELETE CASCADE
 ) ENGINE=InnoDB
   DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_0900_ai_ci
-  COMMENT='RAG知识库文档表';
-
-
-  CREATE TABLE knowledge_chunk (
-      id BIGINT NOT NULL AUTO_INCREMENT,
-      document_id BIGINT NOT NULL COMMENT '所属文档ID',
-      user_id BIGINT NOT NULL COMMENT '所属用户ID',
-      chunk_index INT NOT NULL COMMENT '分块序号，从0开始',
-      content TEXT NOT NULL COMMENT '分块文本',
-      char_count INT NOT NULL COMMENT '字符数',
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-
-      PRIMARY KEY (id),
-      UNIQUE KEY uk_document_chunk (document_id, chunk_index),
-      KEY idx_chunk_user_document (user_id, document_id),
-
-      CONSTRAINT fk_chunk_document
-          FOREIGN KEY (document_id)
-          REFERENCES knowledge_document(id)
-          ON DELETE CASCADE
-  ) ENGINE=InnoDB
-    DEFAULT CHARSET=utf8mb4
-    COLLATE=utf8mb4_0900_ai_ci
-    COMMENT='RAG知识库文本分块表';
+  COMMENT='RAG知识库文本分块表';
