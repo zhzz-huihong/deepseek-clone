@@ -48,4 +48,23 @@ public interface KnowledgeChunkMapper {
             @Param("userId") Long userId,
             @Param("documentId") Long documentId
     );
+
+
+    @Select("""
+    SELECT
+        id,
+        document_id AS documentId,
+        user_id AS userId,
+        chunk_index AS chunkIndex,
+        content,
+        char_count AS charCount,
+        created_at AS createdAt
+    FROM knowledge_chunk
+    WHERE id = #{chunkId}
+      AND user_id = #{userId}
+    """)
+    KnowledgeChunk findOwnedById(
+            @Param("userId") Long userId,
+            @Param("chunkId") Long chunkId
+    );
 }

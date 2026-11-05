@@ -93,12 +93,38 @@ Flux<String> 如何逐步把模型生成的内容传给浏览器？
 
 
 
+windows安装 docker desktop
+修改源
+winget source remove winget
+winget source add winget https://mirrors.ustc.edu.cn/winget-source --trust-level trusted
+安装
+winget install Docker.DockerDesktop
 
 
+docker运行实例 qdrant
+docker run -d `
+  --name deepseek-qdrant `
+  -p 127.0.0.1:16333:6333 `
+  -p 127.0.0.1:16334:6334 `
+  -v qdrant_storage:/qdrant/storage `
+  qdrant/qdrant
 
+docker ps -a --filter "name=deepseek-qdrant"
+docker rm -f deepseek-qdrant
+docker images
 
+qdrant 后台访问
+http://localhost:16333/dashboard
 
-
+ 发起PUT请求 qdrant 初始化 collections 向量信息
+PUT http://localhost:6333/collections/knowledge_chunks  # knowledge_chunks 集合名字
+Content-Type: application/json
+{
+  "vectors": {
+    "size": 1024,               #向量维度
+    "distance": "Cosine"        #距离算法
+  }
+}
 
 
 

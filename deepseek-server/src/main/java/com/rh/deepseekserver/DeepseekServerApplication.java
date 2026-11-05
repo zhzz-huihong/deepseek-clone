@@ -1,11 +1,14 @@
 package com.rh.deepseekserver;
 
 import com.rh.deepseekserver.config.EmbeddingProperties;
+import com.rh.deepseekserver.config.QdrantProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-
-@EnableConfigurationProperties(EmbeddingProperties.class)
+// 与 @ConfigurationPropertiesScan 注解等效
+// 自动扫描并注册指定包路径下所有被 @ConfigurationProperties 注解标记的类
+// 这种方式在配置类较多时非常繁琐，且难以维护
+@EnableConfigurationProperties({EmbeddingProperties.class, QdrantProperties.class})
 @SpringBootApplication
 public class DeepseekServerApplication {
 

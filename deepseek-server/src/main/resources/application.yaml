@@ -37,3 +37,9 @@ app:
     dimensions: 1024
     batch-size: 20
     timeout-seconds: 60
+  qdrant:
+    base-url: http://localhost:16333
+    collection: knowledge_chunks
+    dimensions: 1024  #与 app.embedding.dimensions 保持一致
+    timeout-seconds: 60
+    api-key: ${QDRANT_API_KEY:}
