@@ -32,4 +32,27 @@ public class TokenEstimator {
 
         return tokens;
     }
+
+    /**
+     * 按当前估算规则截断文本，不拆分 Unicode code point。
+     */
+    public String truncate(String text, int maxTokens) {
+        if (text == null || text.isEmpty() || maxTokens <= 0) {
+            return "";
+        }
+
+        int tokens = 0;
+        int end = 0;
+        while (end < text.length()) {
+            int cp = text.codePointAt(end);
+            int cost = Character.UnicodeScript.of(cp)
+                    == Character.UnicodeScript.HAN ? 2 : 1;
+            if (tokens + cost > maxTokens) {
+                break;
+            }
+            tokens += cost;
+            end += Character.charCount(cp);
+        }
+        return text.substring(0, end);
+    }
 }

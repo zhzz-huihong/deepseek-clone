@@ -26,6 +26,12 @@ deepseek:
   model: deepseek-flash
 
 app:
+  rag:
+    enabled: true
+    default-top-k: 5
+    max-top-k: 10
+    max-context-tokens: 2500
+    min-score: 0.3
   jwt:
     secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
   knowledge:

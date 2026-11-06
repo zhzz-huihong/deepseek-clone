@@ -2,6 +2,8 @@ package com.rh.deepseekserver.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
@@ -15,5 +17,18 @@ public record ChatRequest(
         Long conversationId,
         @NotBlank(message = "消息内容不能为空")
         @Size(max = 20_000, message = "消息内容不能超过 20000 个字符")
-        String message
-) {}
+        String message,
+        Boolean ragEnabled,
+        @Min(value = 1, message = "topK 不能小于 1")
+        @Max(value = 10, message = "topK 不能大于 10")
+        Integer topK
+) {
+    public ChatRequest {
+        ragEnabled = Boolean.TRUE.equals(ragEnabled);
+        topK = topK == null ? 5 : topK;
+    }
+
+    public boolean useRag() {
+        return Boolean.TRUE.equals(ragEnabled);
+    }
+}

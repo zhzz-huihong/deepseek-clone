@@ -3,6 +3,9 @@ package com.rh.deepseekserver.service;
 import com.rh.deepseekserver.context.ContextBuilder;
 import com.rh.deepseekserver.entity.ChatMessage;
 import com.rh.deepseekserver.llm.DeepSeekClient;
+import com.rh.deepseekserver.rag.RagChatOrchestrator;
+import com.rh.deepseekserver.rag.RagContext;
+import com.rh.deepseekserver.rag.RagSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -31,6 +34,7 @@ class ChatServiceTest {
     private ContextBuilder contextBuilder;
     private ConversationService conversationService;
     private ConversationStreamGuard streamGuard;
+    private RagChatOrchestrator ragChatOrchestrator;
     private ChatService chatService;
 
     @BeforeEach
@@ -40,13 +44,15 @@ class ChatServiceTest {
         contextBuilder = mock(ContextBuilder.class);
         conversationService = mock(ConversationService.class);
         streamGuard = mock(ConversationStreamGuard.class);
+        ragChatOrchestrator = mock(RagChatOrchestrator.class);
 
         chatService = new ChatService(
                 deepSeekClient,
                 messageService,
                 contextBuilder,
                 conversationService,
-                streamGuard
+                streamGuard,
+                ragChatOrchestrator
         );
 
         when(conversationService.existsOwned(1L, 10L))
@@ -131,5 +137,60 @@ class ChatServiceTest {
                 isNull()
         );
         verify(streamGuard).release(10L);
+    }
+
+    @Test
+    void shouldEmitSourcesBeforeAssistantContent() {
+        RagSource source = new RagSource(
+                7L,
+                70L,
+                0,
+                0.88,
+                "[1]",
+                "知识库正文"
+        );
+        RagContext ragContext = new RagContext(
+                "[1] 知识库正文",
+                List.of(source)
+        );
+        when(ragChatOrchestrator.prepare(
+                1L,
+                "问题",
+                true,
+                5
+        )).thenReturn(new RagChatOrchestrator.RagPreparedChat(
+                true,
+                "根据资料回答",
+                ragContext
+        ));
+
+        List<Map<String, String>> modelMessages = List.of(
+                Map.of("role", "user", "content", "问题")
+        );
+        when(contextBuilder.build(
+                anyList(),
+                anyString(),
+                anyInt(),
+                anyString(),
+                anyString()
+        )).thenReturn(modelMessages);
+        when(deepSeekClient.streamChat(modelMessages))
+                .thenReturn(Flux.just("回答"));
+
+        var events = chatService.streamChatEvents(
+                        1L,
+                        10L,
+                        "问题",
+                        true,
+                        5
+                )
+                .collectList()
+                .block();
+
+        assertEquals(2, events.size());
+        assertEquals("sources", events.get(0).name());
+        assertEquals("message", events.get(1).name());
+        assertEquals("回答", events.get(1).data());
+        verify(messageService).update(99L, "回答", "COMPLETED");
     }
 }

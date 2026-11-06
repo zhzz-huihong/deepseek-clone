@@ -15,6 +15,8 @@ const conversations = ref([]);
 const activeConversationId = ref(null);
 const messages = ref([]);
 const question = ref("");
+const ragEnabled = ref(false);
+const ragTopK = ref(5);
 const loading = ref(false);
 const errorMessage = ref("");
 const messagesElement = ref(null);
@@ -315,6 +317,8 @@ async function send() {
       body: JSON.stringify({
         conversationId,
         message: userMessage,
+        ragEnabled: ragEnabled.value,
+        topK: ragTopK.value,
       }),
       signal: controller.signal,
     });
@@ -557,12 +561,26 @@ onBeforeUnmount(() => {
         <textarea v-model="question" placeholder="给 DeepSeek 发送消息（Enter 发送，Shift+Enter 换行）" rows="3" :disabled="loading"
           @keydown.enter.exact.prevent="send" />
         <div class="composer-actions">
-          <button v-if="loading" class="stop-button" @click="stopGeneration">
-            停止生成
-          </button>
-          <button v-else class="send-button" :disabled="!question.trim()" @click="send">
-            发送
-          </button>
+          <div class="rag-controls">
+            <label class="rag-toggle">
+              <input v-model="ragEnabled" type="checkbox" :disabled="loading" />
+              知识库问答
+            </label>
+            <label v-if="ragEnabled" class="rag-top-k">
+              检索数量
+              <select v-model.number="ragTopK" :disabled="loading">
+                <option v-for="value in 10" :key="value" :value="value">{{ value }}</option>
+              </select>
+            </label>
+          </div>
+          <div>
+            <button v-if="loading" class="stop-button" @click="stopGeneration">
+              停止生成
+            </button>
+            <button v-else class="send-button" :disabled="!question.trim()" @click="send">
+              发送
+            </button>
+          </div>
         </div>
       </div>
     </main>
@@ -707,8 +725,33 @@ onBeforeUnmount(() => {
 
 .composer-actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   margin-top: 8px;
+}
+
+.rag-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.rag-toggle,
+.rag-top-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rag-top-k select {
+  padding: 4px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
 }
 
 .composer-actions button {

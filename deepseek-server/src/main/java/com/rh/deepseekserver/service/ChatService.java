@@ -1,8 +1,11 @@
 package com.rh.deepseekserver.service;
 
 import com.rh.deepseekserver.context.ContextBuilder;
+import com.rh.deepseekserver.dto.ChatStreamEvent;
 import com.rh.deepseekserver.entity.ChatMessage;
 import com.rh.deepseekserver.llm.DeepSeekClient;
+import com.rh.deepseekserver.rag.RagChatOrchestrator;
+import com.rh.deepseekserver.rag.RagCitation;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,33 +30,53 @@ public class ChatService {
     private final ContextBuilder contextBuilder;
     private final ConversationService conversationService;
     private final ConversationStreamGuard streamGuard;
+    private final RagChatOrchestrator ragChatOrchestrator;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChatService.class);
 
     /**
      * 阻塞式 RAG 检索完成后交给聊天流程的数据。
      */
-    public record RagInput(String instructions, String context) {
+    public record RagInput(
+            String instructions,
+            String context,
+            List<RagCitation> citations
+    ) {
+        public RagInput(String instructions, String context) {
+            this(instructions, context, List.of());
+        }
+
+        public RagInput {
+            citations = citations == null
+                    ? List.of()
+                    : List.copyOf(citations);
+        }
+
         public static RagInput empty() {
-            return new RagInput(null, null);
+            return new RagInput(null, null, List.of());
         }
     }
 
-    private record ChatSession(
-            List<ChatMessage> history,
-            Long assistantMessageId
+    private record ChatSession(List<ChatMessage> history) {}
+
+    private record PreparedRequest(
+            List<Map<String, String>> messages,
+            List<RagCitation> citations
     ) {}
 
     public ChatService(
             DeepSeekClient deepSeekClient,
             ChatMessageService messageService,
             ContextBuilder contextBuilder,
-            ConversationService conversationService, ConversationStreamGuard streamGuard
+            ConversationService conversationService,
+            ConversationStreamGuard streamGuard,
+            RagChatOrchestrator ragChatOrchestrator
     ) {
         this.deepSeekClient = deepSeekClient;
         this.messageService = messageService;
         this.contextBuilder = contextBuilder;
         this.conversationService = conversationService;
         this.streamGuard = streamGuard;
+        this.ragChatOrchestrator = ragChatOrchestrator;
     }
 
     /**
@@ -104,6 +127,52 @@ public class ChatService {
             String message,
             Supplier<RagInput> blockingRagPreparation
     ) {
+        return streamChatEventsWithPreparation(
+                userId,
+                conversationId,
+                message,
+                blockingRagPreparation
+        )
+                .filter(event -> "message".equals(event.name()))
+                .map(event -> (String) event.data());
+    }
+
+    /**
+     * Controller 使用的完整 SSE 业务事件流。
+     */
+    public Flux<ChatStreamEvent> streamChatEvents(
+            Long userId,
+            Long conversationId,
+            String message,
+            boolean ragEnabled,
+            Integer topK
+    ) {
+        return streamChatEventsWithPreparation(
+                userId,
+                conversationId,
+                message,
+                () -> {
+                    var prepared = ragChatOrchestrator.prepare(
+                            userId,
+                            message,
+                            ragEnabled,
+                            topK
+                    );
+                    return new RagInput(
+                            prepared.instructions(),
+                            prepared.context().contextText(),
+                            prepared.context().citations()
+                    );
+                }
+        );
+    }
+
+    private Flux<ChatStreamEvent> streamChatEventsWithPreparation(
+            Long userId,
+            Long conversationId,
+            String message,
+            Supplier<RagInput> blockingRagPreparation
+    ) {
         // 注意：这里的 userId 必须来自已验证的 JWT 身份
         if (userId == null) {
             throw new IllegalArgumentException("用户ID 不能为空");
@@ -144,7 +213,7 @@ public class ChatService {
     /**
      * 原有流式生成逻辑
      */
-    private Flux<String> doStreamChat(
+    private Flux<ChatStreamEvent> doStreamChat(
             Long conversationId,
             String message,
             Supplier<RagInput> blockingRagPreparation
@@ -165,16 +234,13 @@ public class ChatService {
                                     message
                             );
                     assistantMessageId.set(assistant.getId());
-                    return new ChatSession(
-                            history,
-                            assistant.getId()
-                    );
+                    return new ChatSession(history);
                 })
                 .subscribeOn(Schedulers.boundedElastic());
 
         // 2. Embedding、Qdrant 和 MyBatis RAG 查询同样是阻塞式调用。
         // 必须在消息创建后执行，才能在检索失败时持久化 FAILED。
-        Mono<List<Map<String, String>>> preparedMessages =
+        Mono<PreparedRequest> preparedMessages =
                 session.flatMap(chatSession ->
                         Mono.fromCallable(() -> {
                                     RagInput ragInput =
@@ -183,21 +249,39 @@ public class ChatService {
                                         ragInput = RagInput.empty();
                                     }
 
-                                    return contextBuilder.build(
+                                    List<Map<String, String>> messages =
+                                            contextBuilder.build(
                                             chatSession.history(),
                                             message,
                                             INPUT_BUDGET,
                                             ragInput.instructions(),
                                             ragInput.context()
                                     );
+                                    return new PreparedRequest(
+                                            messages,
+                                            ragInput.citations()
+                                    );
                                 })
                                 .subscribeOn(Schedulers.boundedElastic())
                 );
 
         // 3. DeepSeek WebClient 保持响应式流，不切换到 boundedElastic。
-        Flux<String> generated = preparedMessages
-                .flatMapMany(deepSeekClient::streamChat)
-                .doOnNext(buffer::append);
+        Flux<ChatStreamEvent> generated = preparedMessages
+                .flatMapMany(prepared -> {
+                    Flux<ChatStreamEvent> sources =
+                            prepared.citations().isEmpty()
+                                    ? Flux.empty()
+                                    : Flux.just(ChatStreamEvent.sources(
+                                            prepared.citations()
+                                    ));
+
+                    Flux<ChatStreamEvent> content =
+                            deepSeekClient.streamChat(prepared.messages())
+                                    .doOnNext(buffer::append)
+                                    .map(ChatStreamEvent::message);
+
+                    return Flux.concat(sources, content);
+                });
 
         // 4. 完成时先持久化 COMPLETED，再向下游发送完成信号。
         // 失败时先持久化 FAILED，再将原错误交给 Controller 转成 SSE error。
