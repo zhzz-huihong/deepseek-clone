@@ -7,11 +7,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.SignalType;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 @Service
 public class ChatService {
@@ -24,6 +28,20 @@ public class ChatService {
     private final ConversationService conversationService;
     private final ConversationStreamGuard streamGuard;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChatService.class);
+
+    /**
+     * 阻塞式 RAG 检索完成后交给聊天流程的数据。
+     */
+    public record RagInput(String instructions, String context) {
+        public static RagInput empty() {
+            return new RagInput(null, null);
+        }
+    }
+
+    private record ChatSession(
+            List<ChatMessage> history,
+            Long assistantMessageId
+    ) {}
 
     public ChatService(
             DeepSeekClient deepSeekClient,
@@ -50,8 +68,7 @@ public class ChatService {
                 userId,
                 conversationId,
                 message,
-                null,
-                null
+                RagInput::empty
         );
     }
 
@@ -68,10 +85,33 @@ public class ChatService {
             String ragInstructions,
             String ragContext
     ) {
+        return streamChat(
+                userId,
+                conversationId,
+                message,
+                () -> new RagInput(ragInstructions, ragContext)
+        );
+    }
+
+    /**
+     * 带阻塞式 RAG 准备过程的流式聊天入口。
+     * Supplier 内可以调用同步的 Embedding、Qdrant 和 MyBatis 查询；
+     * ChatService 会统一将它调度到 boundedElastic，调用方不要提前执行。
+     */
+    public Flux<String> streamChat(
+            Long userId,
+            Long conversationId,
+            String message,
+            Supplier<RagInput> blockingRagPreparation
+    ) {
         // 注意：这里的 userId 必须来自已验证的 JWT 身份
         if (userId == null) {
             throw new IllegalArgumentException("用户ID 不能为空");
         }
+        Objects.requireNonNull(
+                blockingRagPreparation,
+                "RAG 准备过程不能为空"
+        );
 
         // 在返回 Flux 之前检查归属。
         // 适合由 MVC Controller 同步调用，以便返回 HTTP 404。
@@ -94,8 +134,7 @@ public class ChatService {
                 doStreamChat(
                         conversationId,
                         message,
-                        ragInstructions,
-                        ragContext
+                        blockingRagPreparation
                 )
         ).doFinally(signal -> {
             streamGuard.release(conversationId);
@@ -108,72 +147,124 @@ public class ChatService {
     private Flux<String> doStreamChat(
             Long conversationId,
             String message,
-            String ragInstructions,
-            String ragContext
+            Supplier<RagInput> blockingRagPreparation
     ) {
-        // 1. 查询历史消息
-        List<ChatMessage> history =
-                messageService.list(conversationId);
-
-        // 2. 构建上下文
-        List<Map<String, String>> messages =
-                contextBuilder.build(
-                        history,
-                        message,
-                        INPUT_BUDGET,
-                        ragInstructions,
-                        ragContext
-                );
-
-        // 3. 保存用户消息
-        messageService.save(
-                conversationId,
-                "user",
-                message,
-                "COMPLETED"
-        );
-
-        // 4. 创建 AI 消息
-        ChatMessage assistant = messageService.save(
-                conversationId,
-                "assistant",
-                "",
-                "STREAMING"
-        );
-
         // 每个订阅独立维护缓冲区与最终状态
         StringBuilder buffer = new StringBuilder();
         AtomicBoolean finalized = new AtomicBoolean(false);
+        AtomicReference<Long> assistantMessageId =
+                new AtomicReference<>();
 
-        // 5. 调用 DeepSeek
-        return deepSeekClient.streamChat(messages)
-                .doOnNext(buffer::append)
-                .doOnComplete(() ->
-                        finalizeMessage(
-                                assistant.getId(),
+        // 1. MyBatis 是阻塞式调用：查询历史，并在同一事务中创建本轮消息。
+        Mono<ChatSession> session = Mono.fromCallable(() -> {
+                    List<ChatMessage> history =
+                            messageService.list(conversationId);
+                    ChatMessage assistant =
+                            messageService.startExchange(
+                                    conversationId,
+                                    message
+                            );
+                    assistantMessageId.set(assistant.getId());
+                    return new ChatSession(
+                            history,
+                            assistant.getId()
+                    );
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+
+        // 2. Embedding、Qdrant 和 MyBatis RAG 查询同样是阻塞式调用。
+        // 必须在消息创建后执行，才能在检索失败时持久化 FAILED。
+        Mono<List<Map<String, String>>> preparedMessages =
+                session.flatMap(chatSession ->
+                        Mono.fromCallable(() -> {
+                                    RagInput ragInput =
+                                            blockingRagPreparation.get();
+                                    if (ragInput == null) {
+                                        ragInput = RagInput.empty();
+                                    }
+
+                                    return contextBuilder.build(
+                                            chatSession.history(),
+                                            message,
+                                            INPUT_BUDGET,
+                                            ragInput.instructions(),
+                                            ragInput.context()
+                                    );
+                                })
+                                .subscribeOn(Schedulers.boundedElastic())
+                );
+
+        // 3. DeepSeek WebClient 保持响应式流，不切换到 boundedElastic。
+        Flux<String> generated = preparedMessages
+                .flatMapMany(deepSeekClient::streamChat)
+                .doOnNext(buffer::append);
+
+        // 4. 完成时先持久化 COMPLETED，再向下游发送完成信号。
+        // 失败时先持久化 FAILED，再将原错误交给 Controller 转成 SSE error。
+        return generated
+                .concatWith(Flux.defer(() ->
+                        finalizeMessageMono(
+                                assistantMessageId.get(),
                                 buffer,
                                 finalized,
                                 "COMPLETED"
-                        )
-                )
-                .doOnError(error ->
-                        finalizeMessage(
-                                assistant.getId(),
+                        ).thenMany(Flux.empty())
+                ))
+                .onErrorResume(error ->
+                        finalizeMessageMono(
+                                assistantMessageId.get(),
                                 buffer,
                                 finalized,
                                 "FAILED"
-                        )
+                        ).thenMany(Flux.error(error))
                 )
-                .doFinally(signal -> {
-                    if (signal == SignalType.CANCEL) {
+                // 下游取消后无法等待响应式清理链完成，因此显式调度持久化。
+                .doOnCancel(() -> finalizeMessageAsync(
+                        assistantMessageId.get(),
+                        buffer,
+                        finalized,
+                        "CANCELLED"
+                ));
+    }
+
+    private Mono<Void> finalizeMessageMono(
+            Long messageId,
+            StringBuilder buffer,
+            AtomicBoolean finalized,
+            String status) {
+
+        if (messageId == null) {
+            return Mono.empty();
+        }
+
+        return Mono.fromRunnable(() ->
                         finalizeMessage(
-                                assistant.getId(),
+                                messageId,
                                 buffer,
                                 finalized,
-                                "CANCELLED"
-                        );
-                    }
-                });
+                                status
+                        ))
+                .subscribeOn(Schedulers.boundedElastic())
+                .then();
+    }
+
+    private void finalizeMessageAsync(
+            Long messageId,
+            StringBuilder buffer,
+            AtomicBoolean finalized,
+            String status) {
+
+        if (messageId == null) {
+            return;
+        }
+
+        Schedulers.boundedElastic().schedule(() ->
+                finalizeMessage(
+                        messageId,
+                        buffer,
+                        finalized,
+                        status
+                ));
     }
 
     /**
