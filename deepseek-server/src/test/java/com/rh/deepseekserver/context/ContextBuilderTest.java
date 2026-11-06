@@ -94,4 +94,87 @@ class ContextBuilderTest {
                 () -> builder.build(List.of(), largeMessage, 100)
         );
     }
+
+    @Test
+    void shouldIncludeRagInstructionsContextAndQuestion() {
+        var result = builder.build(
+                List.of(),
+                "什么是三级缓存？",
+                1000,
+                "只能根据知识库资料回答，并使用引用编号。",
+                "[1] 三级缓存用于解决循环依赖。"
+        );
+
+        assertEquals(2, result.size());
+        assertEquals("system", result.get(0).get("role"));
+        assertTrue(result.get(0).get("content")
+                .contains("只能根据知识库资料回答"));
+
+        assertEquals("user", result.get(1).get("role"));
+        assertTrue(result.get(1).get("content")
+                .contains("<knowledge_context>"));
+        assertTrue(result.get(1).get("content")
+                .contains("[1] 三级缓存用于解决循环依赖。"));
+        assertTrue(result.get(1).get("content")
+                .endsWith("什么是三级缓存？"));
+    }
+
+    @Test
+    void shouldReserveRagTokensBeforeSelectingHistory() {
+        var history = List.of(
+                msg("user", "历史问题", "COMPLETED"),
+                msg("assistant", "历史回答", "COMPLETED")
+        );
+
+        String instructions = "根据资料回答。";
+        String ragContext = "这是一段会优先占用输入预算的知识库资料。";
+        TokenEstimator estimator = new TokenEstimator();
+
+        var ragOnly = builder.build(
+                List.of(),
+                "继续",
+                10_000,
+                instructions,
+                ragContext
+        );
+        int ragReserved = estimator.estimate(ragOnly.get(0).get("content"))
+                + estimator.estimate(ragOnly.get(1).get("content"))
+                + 32;
+        int historyCost = estimator.estimate("历史问题")
+                + estimator.estimate("历史回答")
+                + 16;
+        int budget = ragReserved + historyCost - 1;
+
+        var withoutRag = builder.build(
+                history,
+                "继续",
+                budget
+        );
+        var withRag = builder.build(
+                history,
+                "继续",
+                budget,
+                instructions,
+                ragContext
+        );
+
+        assertEquals(4, withoutRag.size());
+        assertEquals(2, withRag.size());
+    }
+
+    @Test
+    void shouldRejectOversizedRagContext() {
+        String largeContext = "知识库内容".repeat(200);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> builder.build(
+                        List.of(),
+                        "请回答",
+                        100,
+                        "根据资料回答。",
+                        largeContext
+                )
+        );
+    }
 }

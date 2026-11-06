@@ -46,6 +46,28 @@ public class ChatService {
             Long conversationId,
             String message
     ) {
+        return streamChat(
+                userId,
+                conversationId,
+                message,
+                null,
+                null
+        );
+    }
+
+    /**
+     * RAG 流式聊天入口。
+     *
+     * @param ragInstructions 服务端定义的可信固定指令
+     * @param ragContext 当前用户知识库检索得到的不可信参考资料
+     */
+    public Flux<String> streamChat(
+            Long userId,
+            Long conversationId,
+            String message,
+            String ragInstructions,
+            String ragContext
+    ) {
         // 注意：这里的 userId 必须来自已验证的 JWT 身份
         if (userId == null) {
             throw new IllegalArgumentException("用户ID 不能为空");
@@ -69,7 +91,12 @@ public class ChatService {
         }
 
         return Flux.defer(() ->
-                doStreamChat(conversationId, message)
+                doStreamChat(
+                        conversationId,
+                        message,
+                        ragInstructions,
+                        ragContext
+                )
         ).doFinally(signal -> {
             streamGuard.release(conversationId);
         });
@@ -80,7 +107,9 @@ public class ChatService {
      */
     private Flux<String> doStreamChat(
             Long conversationId,
-            String message
+            String message,
+            String ragInstructions,
+            String ragContext
     ) {
         // 1. 查询历史消息
         List<ChatMessage> history =
@@ -91,7 +120,9 @@ public class ChatService {
                 contextBuilder.build(
                         history,
                         message,
-                        INPUT_BUDGET
+                        INPUT_BUDGET,
+                        ragInstructions,
+                        ragContext
                 );
 
         // 3. 保存用户消息
