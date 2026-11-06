@@ -296,6 +296,7 @@ async function send() {
   const assistant = reactive({
     role: "assistant",
     content: "",
+    sources: [],
     status: "STREAMING",
   });
   messages.value.push(assistant);
@@ -345,6 +346,16 @@ async function send() {
         receivedError = true;
         assistant.status = "FAILED";
         errorMessage.value = data || "AI 生成失败";
+      } else if (event === "sources") {
+        let payload;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          throw new Error("引用来源数据格式错误");
+        }
+        assistant.sources = Array.isArray(payload.sources)
+          ? payload.sources
+          : [];
       } else if (event === "message") {
         // assistant 是 reactive 对象，每次追加都会触发界面更新
         assistant.content += data;
@@ -526,6 +537,14 @@ onBeforeUnmount(() => {
                 item.content || (item.status === "STREAMING" ? "正在思考…" : "")
               }}
             </div>
+            <div v-if="item.sources?.length" class="message-sources">
+              <div class="sources-title">引用来源</div>
+              <div v-for="source in item.sources" :key="`${source.documentId}-${source.chunkId}`" class="source-item">
+                <span>{{ source.citation }}</span>
+                <span>{{ source.filename || `文档 ${source.documentId}` }}</span>
+                <span v-if="source.chunkIndex != null">片段 {{ source.chunkIndex }}</span>
+              </div>
+            </div>
             <div v-if="item.status === 'FAILED' || item.status === 'CANCELLED'" class="status-note">
               {{ item.status === "FAILED" ? "生成失败" : "已取消" }}
             </div>
@@ -597,6 +616,27 @@ onBeforeUnmount(() => {
   text-align: center;
   color: #9ca3af;
   margin-top: 20vh;
+}
+
+.message-sources {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e5e7eb;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.sources-title {
+  margin-bottom: 6px;
+  color: #374151;
+  font-weight: 600;
+}
+
+.source-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .message-row {
