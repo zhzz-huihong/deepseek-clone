@@ -41,6 +41,7 @@ let sendingVersion = 0;
 let authVersion = 0
 let conversationLoadVersion = 0
 let loadedConversationId = null
+let messageKeySeed = 0
 const emptyConversationIds = new Set()
 
 function scrollToBottom() {
@@ -63,8 +64,10 @@ async function handleMessageListClick(event) {
     await navigator.clipboard.writeText(codeText);
     const original = button.textContent;
     button.textContent = "已复制";
+    button.classList.add("copied");
     setTimeout(() => {
       button.textContent = original || "复制";
+      button.classList.remove("copied");
     }, 1500);
   } catch {
     button.textContent = "复制失败";
@@ -372,11 +375,13 @@ async function send() {
   question.value = "";
 
   messages.value.push({
+    clientKey: `local-${++messageKeySeed}`,
     role: "user",
     content: userMessage,
     status: "COMPLETED",
   });
   const assistant = reactive({
+    clientKey: `local-${++messageKeySeed}`,
     role: "assistant",
     content: "",
     reasoning: "",
@@ -625,160 +630,181 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AuthView v-if="!authenticated" @login-success="handleLoginSuccess" />
-  <div v-else class="app-layout">
-    <ConversationSidebar :conversations="conversations" :active-id="activeConversationId" @create="newConversation"
-      @select="selectConversation" @delete="removeConversation" @rename="editConversation" />
+  <Transition name="view-fade" mode="out-in">
+    <AuthView v-if="!authenticated" key="auth" @login-success="handleLoginSuccess" />
+    <div v-else key="app" class="app-layout">
+      <ConversationSidebar :conversations="conversations" :active-id="activeConversationId" @create="newConversation"
+        @select="selectConversation" @delete="removeConversation" @rename="editConversation" />
 
-    <main class="chat-main">
-      <header class="chat-header">
-        <h2>DeepSeek Clone</h2>
-        <span class="subtitle">{{ activeConversationTitle }}</span>
-        <div class="header-actions">
-          <span v-if="currentUsername" class="username">
-            {{ currentUsername }}
-          </span>
+      <main class="chat-main">
+        <header class="chat-header">
+          <h2>DeepSeek Clone</h2>
+          <span :key="activeConversationTitle" class="subtitle">{{ activeConversationTitle }}</span>
+          <div class="header-actions">
+            <span v-if="currentUsername" class="username">
+              {{ currentUsername }}
+            </span>
 
-          <button class="logout-button" @click="handleLogout">退出登录</button>
-        </div>
-      </header>
+            <button class="logout-button" @click="handleLogout">退出登录</button>
+          </div>
+        </header>
 
-      <div ref="messagesElement" class="message-list" @click="handleMessageListClick">
-        <div v-if="messages.length === 0" class="empty-state">
-          开始一个新对话吧
-        </div>
-        <div v-for="(item, index) in messages" :key="item.id ?? index" class="message-row"
-          :class="item.role === 'user' ? 'user-row' : 'assistant-row'">
-          <div class="message-bubble">
-            <div class="role-label">
-              {{ item.role === "user" ? "你" : "DeepSeek" }}
+        <div ref="messagesElement" class="message-list" @click="handleMessageListClick">
+          <Transition name="soft-fade">
+            <div v-if="messages.length === 0" class="empty-state">
+              开始一个新对话吧
             </div>
-            <div
-              v-if="item.role === 'assistant' && item.status === 'STREAMING' && item.webSearchEnabled && !item.webSources?.length && !item.content && !item.reasoning"
-              class="search-status"
-            >
-              正在联网搜索…
-            </div>
-            <div
-              v-if="item.role === 'assistant' && (item.reasoning || (item.status === 'STREAMING' && item.thinkingEnabled && !item.content))"
-              class="reasoning-box"
-            >
-              <button
-                type="button"
-                class="reasoning-toggle"
-                @click="item.reasoningExpanded = !item.reasoningExpanded"
-              >
-                <span>
-                  {{
-                    item.status === "STREAMING" && !item.content
-                      ? "深度思考中…"
-                      : "已深度思考"
-                  }}
-                </span>
-                <span class="reasoning-arrow">{{ item.reasoningExpanded ? "▾" : "▸" }}</span>
-              </button>
-              <div v-if="item.reasoningExpanded" class="reasoning-content">
-                {{ item.reasoning || "正在思考…" }}
-              </div>
-            </div>
-            <div
-              v-if="item.role === 'assistant' && (item.content || (item.status === 'STREAMING' && !item.thinkingEnabled && !item.webSearchEnabled))"
-              class="markdown-body"
-              v-html="item.content ? renderMarkdown(item.content) : '正在思考…'"
-            />
-            <div
-              v-else-if="item.role === 'user'"
-              class="message-content"
-            >
-              {{ item.content }}
-            </div>
-            <div v-if="item.webSources?.length" class="message-sources">
-              <button
-                type="button"
-                class="reasoning-toggle"
-                @click="item.webSourcesExpanded = !item.webSourcesExpanded"
-              >
-                <span>联网搜索来源（{{ item.webSources.length }}）</span>
-                <span class="reasoning-arrow">{{ item.webSourcesExpanded ? "▾" : "▸" }}</span>
-              </button>
-              <div v-if="item.webSourcesExpanded" class="web-source-list">
-                <a
-                  v-for="source in item.webSources"
-                  :key="`${source.citation}-${source.url}`"
-                  :href="source.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="web-source-item"
-                  :title="source.snippet || source.title"
+          </Transition>
+          <TransitionGroup name="msg-fade" tag="div">
+            <div v-for="(item, index) in messages" :key="item.id ?? item.clientKey ?? index" class="message-row"
+              :class="item.role === 'user' ? 'user-row' : 'assistant-row'">
+              <div class="message-bubble">
+                <div class="role-label">
+                  {{ item.role === "user" ? "你" : "DeepSeek" }}
+                </div>
+                <div
+                  v-if="item.role === 'assistant' && item.status === 'STREAMING' && item.webSearchEnabled && !item.webSources?.length && !item.content && !item.reasoning"
+                  class="search-status shimmer-text"
                 >
-                  <span class="web-source-citation">{{ source.citation }}</span>
-                  <span class="web-source-title">{{ source.title }}</span>
-                  <span v-if="source.source" class="web-source-host">{{ source.source }}</span>
-                </a>
+                  正在联网搜索…
+                </div>
+                <div
+                  v-if="item.role === 'assistant' && (item.reasoning || (item.status === 'STREAMING' && item.thinkingEnabled && !item.content))"
+                  class="reasoning-box"
+                >
+                  <button
+                    type="button"
+                    class="reasoning-toggle"
+                    @click="item.reasoningExpanded = !item.reasoningExpanded"
+                  >
+                    <span :class="{ 'shimmer-text': item.status === 'STREAMING' && !item.content }">
+                      {{
+                        item.status === "STREAMING" && !item.content
+                          ? "深度思考中…"
+                          : "已深度思考"
+                      }}
+                    </span>
+                    <span class="reasoning-arrow" :class="{ open: item.reasoningExpanded }">▸</span>
+                  </button>
+                  <div class="collapse-grid" :class="{ expanded: item.reasoningExpanded }">
+                    <div class="collapse-inner">
+                      <div class="reasoning-content">
+                        {{ item.reasoning || "正在思考…" }}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  v-if="item.role === 'assistant' && (item.content || (item.status === 'STREAMING' && !item.thinkingEnabled && !item.webSearchEnabled))"
+                  class="markdown-body"
+                  :class="{ 'is-streaming': item.status === 'STREAMING' && item.content }"
+                  v-html="item.content ? renderMarkdown(item.content) : '<span class=&quot;shimmer-text&quot;>正在思考…</span>'"
+                />
+                <div
+                  v-else-if="item.role === 'user'"
+                  class="message-content"
+                >
+                  {{ item.content }}
+                </div>
+                <div v-if="item.webSources?.length" class="message-sources">
+                  <button
+                    type="button"
+                    class="reasoning-toggle"
+                    @click="item.webSourcesExpanded = !item.webSourcesExpanded"
+                  >
+                    <span>联网搜索来源（{{ item.webSources.length }}）</span>
+                    <span class="reasoning-arrow" :class="{ open: item.webSourcesExpanded }">▸</span>
+                  </button>
+                  <div class="collapse-grid" :class="{ expanded: item.webSourcesExpanded }">
+                    <div class="collapse-inner">
+                      <div class="web-source-list">
+                        <a
+                          v-for="source in item.webSources"
+                          :key="`${source.citation}-${source.url}`"
+                          :href="source.url"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="web-source-item"
+                          :title="source.snippet || source.title"
+                        >
+                          <span class="web-source-citation">{{ source.citation }}</span>
+                          <span class="web-source-title">{{ source.title }}</span>
+                          <span v-if="source.source" class="web-source-host">{{ source.source }}</span>
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="item.sources?.length" class="message-sources">
+                  <div class="sources-title">引用来源</div>
+                  <div v-for="source in item.sources" :key="`${source.documentId}-${source.chunkId}`" class="source-item">
+                    <span>{{ source.citation }}</span>
+                    <span>{{ source.filename || `文档 ${source.documentId}` }}</span>
+                    <span v-if="source.chunkIndex != null">片段 {{ source.chunkIndex }}</span>
+                  </div>
+                </div>
+                <div v-if="item.status === 'FAILED' || item.status === 'CANCELLED'" class="status-note">
+                  {{ item.status === "FAILED" ? "生成失败" : "已取消" }}
+                </div>
               </div>
             </div>
-            <div v-if="item.sources?.length" class="message-sources">
-              <div class="sources-title">引用来源</div>
-              <div v-for="source in item.sources" :key="`${source.documentId}-${source.chunkId}`" class="source-item">
-                <span>{{ source.citation }}</span>
-                <span>{{ source.filename || `文档 ${source.documentId}` }}</span>
-                <span v-if="source.chunkIndex != null">片段 {{ source.chunkIndex }}</span>
-              </div>
-            </div>
-            <div v-if="item.status === 'FAILED' || item.status === 'CANCELLED'" class="status-note">
-              {{ item.status === "FAILED" ? "生成失败" : "已取消" }}
-            </div>
-          </div>
+          </TransitionGroup>
         </div>
-      </div>
 
-      <div class="composer">
-        <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
-        <textarea v-model="question" placeholder="给 DeepSeek 发送消息（Enter 发送，Shift+Enter 换行）" rows="3" :disabled="loading"
-          @keydown.enter.exact.prevent="send" />
-        <div class="composer-actions">
-          <div class="rag-controls">
-            <button
-              type="button"
-              class="mode-toggle"
-              :class="{ active: thinkingEnabled }"
-              :disabled="loading"
-              @click="thinkingEnabled = !thinkingEnabled"
-            >
-              深度思考
-            </button>
-            <button
-              type="button"
-              class="mode-toggle"
-              :class="{ active: webSearchEnabled }"
-              :disabled="loading"
-              @click="webSearchEnabled = !webSearchEnabled"
-            >
-              智能搜索
-            </button>
-            <label class="rag-toggle">
-              <input v-model="ragEnabled" type="checkbox" :disabled="loading" />
-              知识库问答
-            </label>
-            <label v-if="ragEnabled" class="rag-top-k">
-              检索数量
-              <select v-model.number="ragTopK" :disabled="loading">
-                <option v-for="value in 10" :key="value" :value="value">{{ value }}</option>
-              </select>
-            </label>
-          </div>
-          <div>
-            <button v-if="loading" class="stop-button" @click="stopGeneration">
-              停止生成
-            </button>
-            <button v-else class="send-button" :disabled="!question.trim()" @click="send">
-              发送
-            </button>
+        <div class="composer">
+          <Transition name="soft-fade">
+            <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
+          </Transition>
+          <textarea v-model="question" placeholder="给 DeepSeek 发送消息（Enter 发送，Shift+Enter 换行）" rows="3" :disabled="loading"
+            @keydown.enter.exact.prevent="send" />
+          <div class="composer-actions">
+            <div class="rag-controls">
+              <button
+                type="button"
+                class="mode-toggle"
+                :class="{ active: thinkingEnabled }"
+                :disabled="loading"
+                @click="thinkingEnabled = !thinkingEnabled"
+              >
+                深度思考
+              </button>
+              <button
+                type="button"
+                class="mode-toggle"
+                :class="{ active: webSearchEnabled }"
+                :disabled="loading"
+                @click="webSearchEnabled = !webSearchEnabled"
+              >
+                智能搜索
+              </button>
+              <label class="rag-toggle">
+                <input v-model="ragEnabled" type="checkbox" :disabled="loading" />
+                知识库问答
+              </label>
+              <Transition name="soft-fade">
+                <label v-if="ragEnabled" class="rag-top-k">
+                  检索数量
+                  <select v-model.number="ragTopK" :disabled="loading">
+                    <option v-for="value in 10" :key="value" :value="value">{{ value }}</option>
+                  </select>
+                </label>
+              </Transition>
+            </div>
+            <div>
+              <Transition name="btn-swap" mode="out-in">
+                <button v-if="loading" key="stop" class="stop-button" @click="stopGeneration">
+                  停止生成
+                </button>
+                <button v-else key="send" class="send-button" :disabled="!question.trim()" @click="send">
+                  发送
+                </button>
+              </Transition>
+            </div>
           </div>
         </div>
-      </div>
-    </main>
-  </div>
+      </main>
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -989,11 +1015,22 @@ onBeforeUnmount(() => {
   color: #334155;
   font-size: 12px;
   cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
 }
 
 .markdown-body :deep(.md-copy-btn:hover) {
   border-color: #93c5fd;
   color: #1d4ed8;
+}
+
+.markdown-body :deep(.md-copy-btn:active) {
+  transform: scale(0.95);
+}
+
+.markdown-body :deep(.md-copy-btn.copied) {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #15803d;
 }
 
 .markdown-body :deep(.md-code-block pre) {
@@ -1073,7 +1110,29 @@ onBeforeUnmount(() => {
 }
 
 .reasoning-arrow {
+  display: inline-block;
   font-size: 11px;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reasoning-arrow.open {
+  transform: rotate(90deg);
+}
+
+.collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+
+.collapse-grid.expanded {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapse-inner {
+  overflow: hidden;
 }
 
 .reasoning-content {
@@ -1222,9 +1281,23 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
+.composer-actions button.mode-toggle:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
 .send-button {
   background: #2563eb;
   color: white;
+  transition: background-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+
+.send-button:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.send-button:active:not(:disabled),
+.stop-button:active {
+  transform: scale(0.96);
 }
 
 .send-button:disabled {
@@ -1235,6 +1308,102 @@ onBeforeUnmount(() => {
 .stop-button {
   background: #fee2e2;
   color: #991b1b;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.stop-button:hover {
+  background: #fecaca;
+}
+
+/* 方案一：极简克制流动画 */
+.subtitle {
+  animation: subtitle-fade 0.2s ease-out;
+}
+
+@keyframes subtitle-fade {
+  from { opacity: 0.35; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.msg-fade-enter-active {
+  transition: opacity 0.18s ease-out, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.msg-fade-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.soft-fade-enter-active,
+.soft-fade-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.soft-fade-enter-from,
+.soft-fade-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.btn-swap-enter-active,
+.btn-swap-leave-active {
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.btn-swap-enter-from,
+.btn-swap-leave-to {
+  opacity: 0;
+  transform: scale(0.94);
+}
+
+.view-fade-enter-active,
+.view-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.view-fade-enter-from,
+.view-fade-leave-to {
+  opacity: 0;
+}
+
+.shimmer-text,
+.markdown-body :deep(.shimmer-text) {
+  display: inline-block;
+  background: linear-gradient(90deg, #64748b 25%, #94a3b8 50%, #64748b 75%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer-slide 1.8s linear infinite;
+}
+
+.search-status.shimmer-text {
+  background: linear-gradient(90deg, #2563eb 25%, #60a5fa 50%, #2563eb 75%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+@keyframes shimmer-slide {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.markdown-body.is-streaming :deep(> *:last-child)::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  border-radius: 1px;
+  background: #2563eb;
+  animation: caret-blink 0.9s ease-in-out infinite;
+}
+
+@keyframes caret-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
 }
 
 .error-message {
