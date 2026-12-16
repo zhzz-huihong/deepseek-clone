@@ -6,6 +6,9 @@ import com.rh.deepseekserver.llm.DeepSeekClient;
 import com.rh.deepseekserver.rag.RagChatOrchestrator;
 import com.rh.deepseekserver.rag.RagContext;
 import com.rh.deepseekserver.rag.RagSource;
+import com.rh.deepseekserver.search.WebSearchCitation;
+import com.rh.deepseekserver.search.WebSearchContext;
+import com.rh.deepseekserver.search.WebSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -35,6 +38,7 @@ class ChatServiceTest {
     private ConversationService conversationService;
     private ConversationStreamGuard streamGuard;
     private RagChatOrchestrator ragChatOrchestrator;
+    private WebSearchService webSearchService;
     private ChatService chatService;
 
     @BeforeEach
@@ -45,6 +49,7 @@ class ChatServiceTest {
         conversationService = mock(ConversationService.class);
         streamGuard = mock(ConversationStreamGuard.class);
         ragChatOrchestrator = mock(RagChatOrchestrator.class);
+        webSearchService = mock(WebSearchService.class);
 
         chatService = new ChatService(
                 deepSeekClient,
@@ -52,7 +57,8 @@ class ChatServiceTest {
                 contextBuilder,
                 conversationService,
                 streamGuard,
-                ragChatOrchestrator
+                ragChatOrchestrator,
+                webSearchService
         );
 
         when(conversationService.existsOwned(1L, 10L))
@@ -192,5 +198,160 @@ class ChatServiceTest {
         assertEquals("message", events.get(1).name());
         assertEquals("回答", events.get(1).data());
         verify(messageService).update(99L, "回答", "COMPLETED");
+    }
+
+    @Test
+    void shouldEmitReasoningAndPersistReasoningContentWhenThinkingEnabled() {
+        when(ragChatOrchestrator.prepare(
+                1L,
+                "问题",
+                false,
+                5
+        )).thenReturn(new RagChatOrchestrator.RagPreparedChat(
+                false,
+                null,
+                RagContext.empty()
+        ));
+
+        List<Map<String, String>> modelMessages = List.of(
+                Map.of("role", "user", "content", "问题")
+        );
+        when(contextBuilder.build(
+                anyList(),
+                anyString(),
+                anyInt(),
+                isNull(),
+                anyString()
+        )).thenReturn(modelMessages);
+        when(deepSeekClient.streamChat(modelMessages, true))
+                .thenReturn(Flux.just(
+                        new DeepSeekClient.StreamChunk("先分析", ""),
+                        new DeepSeekClient.StreamChunk("再推导", ""),
+                        new DeepSeekClient.StreamChunk("", "最终答案")
+                ));
+
+        var events = chatService.streamChatEvents(
+                        1L,
+                        10L,
+                        "问题",
+                        false,
+                        5,
+                        true
+                )
+                .collectList()
+                .block();
+
+        assertEquals(3, events.size());
+        assertEquals("reasoning", events.get(0).name());
+        assertEquals("先分析", events.get(0).data());
+        assertEquals("reasoning", events.get(1).name());
+        assertEquals("再推导", events.get(1).data());
+        assertEquals("message", events.get(2).name());
+        assertEquals("最终答案", events.get(2).data());
+        verify(messageService).update(99L, "最终答案", "先分析再推导", "COMPLETED");
+    }
+
+    @Test
+    void shouldEmitWebSourcesBeforeAssistantContentWhenWebSearchEnabled() {
+        when(ragChatOrchestrator.prepare(
+                1L,
+                "问题",
+                false,
+                5
+        )).thenReturn(new RagChatOrchestrator.RagPreparedChat(
+                false,
+                null,
+                RagContext.empty()
+        ));
+
+        WebSearchCitation citation = new WebSearchCitation(
+                "[1]",
+                "DeepSeek 官网",
+                "https://www.deepseek.com/",
+                "最新公告",
+                "deepseek.com"
+        );
+        when(webSearchService.prepare("问题", true, false))
+                .thenReturn(new WebSearchService.PreparedWebSearch(
+                        true,
+                        "联网搜索指令",
+                        new WebSearchContext("[1] DeepSeek 官网", List.of(citation))
+                ));
+
+        List<Map<String, String>> modelMessages = List.of(
+                Map.of("role", "user", "content", "问题")
+        );
+        when(contextBuilder.build(
+                anyList(),
+                anyString(),
+                anyInt(),
+                anyString(),
+                anyString()
+        )).thenReturn(modelMessages);
+        when(deepSeekClient.streamChat(modelMessages))
+                .thenReturn(Flux.just("联网回答"));
+
+        var events = chatService.streamChatEvents(
+                        1L,
+                        10L,
+                        "问题",
+                        false,
+                        5,
+                        false,
+                        true
+                )
+                .collectList()
+                .block();
+
+        assertEquals(2, events.size());
+        assertEquals("web_sources", events.get(0).name());
+        assertEquals("message", events.get(1).name());
+        assertEquals("联网回答", events.get(1).data());
+        verify(messageService).update(99L, "联网回答", "COMPLETED");
+    }
+
+    @Test
+    void shouldEmitAutoTitleEventOnFirstMessage() {
+        when(ragChatOrchestrator.prepare(
+                1L,
+                "问题",
+                false,
+                5
+        )).thenReturn(new RagChatOrchestrator.RagPreparedChat(
+                false,
+                null,
+                RagContext.empty()
+        ));
+        when(conversationService.autoRenameIfDefault(1L, 10L, "问题"))
+                .thenReturn("问题");
+
+        List<Map<String, String>> modelMessages = List.of(
+                Map.of("role", "user", "content", "问题")
+        );
+        when(contextBuilder.build(
+                anyList(),
+                anyString(),
+                anyInt(),
+                isNull(),
+                anyString()
+        )).thenReturn(modelMessages);
+        when(deepSeekClient.streamChat(modelMessages))
+                .thenReturn(Flux.just("好的"));
+
+        var events = chatService.streamChatEvents(
+                        1L,
+                        10L,
+                        "问题",
+                        false,
+                        5
+                )
+                .collectList()
+                .block();
+
+        assertEquals(2, events.size());
+        assertEquals("title", events.get(0).name());
+        assertEquals("问题", events.get(0).data());
+        assertEquals("message", events.get(1).name());
+        assertEquals("好的", events.get(1).data());
     }
 }

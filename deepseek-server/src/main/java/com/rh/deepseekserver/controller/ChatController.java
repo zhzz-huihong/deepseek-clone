@@ -33,7 +33,9 @@ public class ChatController {
                 request.conversationId(),
                 request.message().trim(),
                 request.useRag(),
-                request.topK()
+                request.topK(),
+                request.useThinking(),
+                request.useWebSearch()
         );
 
         return content

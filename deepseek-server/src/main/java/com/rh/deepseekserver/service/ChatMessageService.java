@@ -76,6 +76,24 @@ public class ChatMessageService {
         }
     }
 
+    @Transactional
+    public void update(
+            Long id,
+            String content,
+            String reasoningContent,
+            String status) {
+
+        int rows = mapper.updateContentReasoningAndStatus(
+                id, content, reasoningContent, status
+        );
+
+        if (rows != 1) {
+            throw new IllegalStateException(
+                    "消息更新失败，ID：" + id
+            );
+        }
+    }
+
     public List<ChatMessage> list(Long conversationId) {
         return mapper.findByConversationId(conversationId);
     }

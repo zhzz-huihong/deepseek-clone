@@ -8,6 +8,7 @@ public class ChatMessage {
     private Long conversationId;
     private String role;
     private String content;
+    private String reasoningContent;
     private String status;
     private Integer promptTokens;
     private Integer completionTokens;
@@ -45,6 +46,14 @@ public class ChatMessage {
 
     public void setContent(String content) {
         this.content = content;
+    }
+
+    public String getReasoningContent() {
+        return reasoningContent;
+    }
+
+    public void setReasoningContent(String reasoningContent) {
+        this.reasoningContent = reasoningContent;
     }
 
     public String getStatus() {

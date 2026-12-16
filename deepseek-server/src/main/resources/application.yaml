@@ -32,6 +32,11 @@ app:
     max-top-k: 10
     max-context-tokens: 2500
     min-score: 0.3
+  web-search:
+    enabled: true
+    max-results: 5
+    timeout-seconds: 10
+    max-context-tokens: 2000
   jwt:
     secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
   knowledge:

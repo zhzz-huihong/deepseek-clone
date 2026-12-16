@@ -51,6 +51,18 @@ public interface ConversationMapper {
             @Param("title") String title
     );
 
+    @Update("""
+    UPDATE conversation
+    SET title = #{title}
+    WHERE id = #{id} AND user_id = #{userId} AND title = #{defaultTitle}
+    """)
+    int renameIfDefault(
+            @Param("id") Long id,
+            @Param("userId") Long userId,
+            @Param("defaultTitle") String defaultTitle,
+            @Param("title") String title
+    );
+
     @Delete("""
     DELETE FROM conversation
     WHERE id = #{id} AND user_id = #{userId}

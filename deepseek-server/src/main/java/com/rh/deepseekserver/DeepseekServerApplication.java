@@ -4,6 +4,7 @@ import com.rh.deepseekserver.config.EmbeddingProperties;
 import com.rh.deepseekserver.config.KnowledgeDeleteProperties;
 import com.rh.deepseekserver.config.QdrantProperties;
 import com.rh.deepseekserver.config.RagProperties;
+import com.rh.deepseekserver.config.WebSearchProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -16,7 +17,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         EmbeddingProperties.class,
         QdrantProperties.class,
         KnowledgeDeleteProperties.class,
-        RagProperties.class
+        RagProperties.class,
+        WebSearchProperties.class
 })
 @SpringBootApplication
 @EnableScheduling

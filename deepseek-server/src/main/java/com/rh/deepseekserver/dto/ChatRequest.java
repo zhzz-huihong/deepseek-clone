@@ -21,14 +21,26 @@ public record ChatRequest(
         Boolean ragEnabled,
         @Min(value = 1, message = "topK 不能小于 1")
         @Max(value = 10, message = "topK 不能大于 10")
-        Integer topK
+        Integer topK,
+        Boolean thinkingEnabled,
+        Boolean webSearchEnabled
 ) {
     public ChatRequest {
         ragEnabled = Boolean.TRUE.equals(ragEnabled);
         topK = topK == null ? 5 : topK;
+        thinkingEnabled = Boolean.TRUE.equals(thinkingEnabled);
+        webSearchEnabled = Boolean.TRUE.equals(webSearchEnabled);
     }
 
     public boolean useRag() {
         return Boolean.TRUE.equals(ragEnabled);
+    }
+
+    public boolean useThinking() {
+        return Boolean.TRUE.equals(thinkingEnabled);
+    }
+
+    public boolean useWebSearch() {
+        return Boolean.TRUE.equals(webSearchEnabled);
     }
 }
