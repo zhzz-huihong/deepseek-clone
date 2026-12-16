@@ -38,6 +38,14 @@ app:
     max-context-tokens: 2000
   jwt:
     secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+  auth:
+    rate-limit:
+      login-max-per-minute: 10
+      register-max-per-minute: 5
+      captcha-threshold: 2
+      max-failures: 5
+      lock-minutes: 15
+      trust-proxy-headers: false
   crypto:
     secret: ${APP_CRYPTO_SECRET:deepseek-clone-local-aes-master-secret-change-in-prod}
   knowledge:

@@ -1,7 +1,8 @@
 
 <script setup>
-import { ref } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
 import { login, register } from '../api/auth'
+import SlideCaptchaModal from './SlideCaptchaModal.vue'
 
 const emit = defineEmits(['login-success'])
 
@@ -10,8 +11,68 @@ const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
+const cooldownSeconds = ref(0)
+const captchaRequired = ref(false)
+const captchaModalOpen = ref(false)
+let cooldownTimer = null
+
+watch(username, () => {
+  captchaRequired.value = false
+})
+
+function startCooldown(seconds) {
+  stopCooldown()
+  if (!seconds || seconds <= 0) return
+  cooldownSeconds.value = Math.ceil(seconds)
+  cooldownTimer = setInterval(() => {
+    if (cooldownSeconds.value <= 1) {
+      stopCooldown()
+    } else {
+      cooldownSeconds.value -= 1
+    }
+  }, 1000)
+}
+
+function stopCooldown() {
+  if (cooldownTimer) {
+    clearInterval(cooldownTimer)
+    cooldownTimer = null
+  }
+  cooldownSeconds.value = 0
+}
+
+onBeforeUnmount(stopCooldown)
+
+async function doLogin(captchaToken = null) {
+  loading.value = true
+  error.value = ''
+
+  try {
+    const result = await login(
+      username.value.trim(),
+      password.value,
+      captchaToken
+    )
+
+    captchaRequired.value = false
+    emit('login-success', result)
+  } catch (e) {
+    error.value = e.message || '操作失败'
+    if (e.status === 429 && e.retryAfterSeconds) {
+      startCooldown(e.retryAfterSeconds)
+    } else if (e.status === 428 || e.captchaRequired) {
+      captchaRequired.value = true
+      if (e.status === 428) {
+        captchaModalOpen.value = true
+      }
+    }
+  } finally {
+    loading.value = false
+  }
+}
 
 async function submit() {
+  if (loading.value || cooldownSeconds.value > 0) return
   error.value = ''
 
   if (!username.value.trim() || !password.value) {
@@ -19,28 +80,37 @@ async function submit() {
     return
   }
 
-  loading.value = true
-
-  try {
-    if (mode.value === 'register') {
+  if (mode.value === 'register') {
+    loading.value = true
+    try {
       await register(username.value.trim(), password.value)
       mode.value = 'login'
       password.value = ''
+      captchaRequired.value = false
       error.value = '注册成功，请登录'
-      return
+    } catch (e) {
+      error.value = e.message || '操作失败'
+      if (e.status === 429 && e.retryAfterSeconds) {
+        startCooldown(e.retryAfterSeconds)
+      }
+    } finally {
+      loading.value = false
     }
-
-    const result = await login(
-      username.value.trim(),
-      password.value
-    )
-
-    emit('login-success', result)
-  } catch (e) {
-    error.value = e.message || '操作失败'
-  } finally {
-    loading.value = false
+    return
   }
+
+  // 连续失败达到阈值后，先弹出滑动拼图验证再提交登录
+  if (captchaRequired.value) {
+    captchaModalOpen.value = true
+    return
+  }
+
+  await doLogin(null)
+}
+
+function handleCaptchaVerified(captchaToken) {
+  captchaModalOpen.value = false
+  doLogin(captchaToken)
 }
 </script>
 
@@ -69,8 +139,16 @@ async function submit() {
 
       <p v-if="error" class="auth-message">{{ error }}</p>
 
-      <button type="submit" :disabled="loading">
-        {{ loading ? '处理中...' : mode === 'login' ? '登录' : '注册' }}
+      <button type="submit" :disabled="loading || cooldownSeconds > 0">
+        {{
+          loading
+            ? '处理中...'
+            : cooldownSeconds > 0
+              ? `请等待 ${cooldownSeconds}s`
+              : mode === 'login'
+                ? '登录'
+                : '注册'
+        }}
       </button>
 
       <button
@@ -78,12 +156,19 @@ async function submit() {
         class="auth-switch"
         @click="
           mode = mode === 'login' ? 'register' : 'login';
+          captchaRequired = false;
           error = ''
         "
       >
         {{ mode === 'login' ? '没有账号？注册' : '已有账号？登录' }}
       </button>
     </form>
+
+    <SlideCaptchaModal
+      :open="captchaModalOpen"
+      @close="captchaModalOpen = false"
+      @verified="handleCaptchaVerified"
+    />
   </div>
 </template>
 

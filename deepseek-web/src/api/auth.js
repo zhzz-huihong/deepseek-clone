@@ -1,19 +1,53 @@
 import { apiFetch, setToken, clearToken } from './http'
 
 async function readResult(response) {
-  const data = await response.json()
+  let data = {}
+  try {
+    data = await response.json()
+  } catch {
+    data = {}
+  }
 
   if (!response.ok) {
-    throw new Error(data.message || `请求失败：${response.status}`)
+    const err = new Error(data.message || `请求失败：${response.status}`)
+    err.status = response.status
+    err.captchaRequired = Boolean(data.captchaRequired)
+    const retryAfter =
+      Number(data.retryAfterSeconds) ||
+      Number(response.headers.get('Retry-After')) ||
+      0
+    if (retryAfter > 0) {
+      err.retryAfterSeconds = retryAfter
+    }
+    throw err
   }
 
   return data
 }
 
-export async function login(username, password) {
+export async function getSlideCaptcha() {
+  const response = await apiFetch('/api/auth/captcha/slide', {
+    method: 'GET',
+  })
+  return readResult(response)
+}
+
+export async function verifySlideCaptcha({ captchaId, x, durationMs, track }) {
+  const response = await apiFetch('/api/auth/captcha/verify', {
+    method: 'POST',
+    body: JSON.stringify({ captchaId, x, durationMs, track }),
+  })
+  return readResult(response)
+}
+
+export async function login(username, password, captchaToken = null) {
+  const payload = { username, password }
+  if (captchaToken) {
+    payload.captchaToken = captchaToken
+  }
   const response = await apiFetch('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password })
+    body: JSON.stringify(payload)
   })
 
   const data = await readResult(response)
