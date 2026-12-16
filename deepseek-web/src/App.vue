@@ -4,7 +4,9 @@ import "highlight.js/styles/github.css";
 import { renderMarkdown } from "./utils/markdown.js";
 import ConversationSidebar from "./components/ConversationSidebar.vue";
 import AuthView from "./components/AuthView.vue";
+import LlmSettingsModal from "./components/LlmSettingsModal.vue";
 import { getToken, clearToken, apiFetch } from "./api/http";
+import { getAllLlmConfigs } from "./api/settings.js";
 import {
   getConversations,
   createConversation,
@@ -28,6 +30,28 @@ const messagesElement = ref(null);
 const authenticated = ref(Boolean(getToken()));
 const currentUsername = ref("");
 const creatingConversation = ref(false);
+const llmSettingsOpen = ref(false);
+const llmSettingsTab = ref("deepseek");
+const llmConfigLoaded = ref(false);
+const llmConfigs = ref({
+  deepseek: {
+    configured: false,
+    provider: "deepseek",
+    maskedApiKey: "",
+    updatedAt: null,
+  },
+  embedding: {
+    configured: false,
+    provider: "embedding",
+    maskedApiKey: "",
+    updatedAt: null,
+  },
+});
+
+function openLlmSettings(tab = "deepseek") {
+  llmSettingsTab.value = tab === "embedding" ? "embedding" : "deepseek";
+  llmSettingsOpen.value = true;
+}
 const activeConversationTitle = computed(() => {
   if (!activeConversationId.value) return "新对话";
   const item = conversations.value.find(
@@ -96,6 +120,52 @@ function stopGeneration() {
   }
 
   loading.value = false
+}
+
+async function loadLlmConfig() {
+  const currentAuthVersion = authVersion
+  try {
+    const data = await getAllLlmConfigs()
+    if (currentAuthVersion !== authVersion || !authenticated.value) {
+      return
+    }
+    const ds = data?.deepseek
+    const emb = data?.embedding
+    llmConfigs.value = {
+      deepseek: {
+        configured: Boolean(ds?.configured),
+        provider: ds?.provider || 'deepseek',
+        maskedApiKey: ds?.maskedApiKey || '',
+        updatedAt: ds?.updatedAt || null,
+      },
+      embedding: {
+        configured: Boolean(emb?.configured),
+        provider: emb?.provider || 'embedding',
+        maskedApiKey: emb?.maskedApiKey || '',
+        updatedAt: emb?.updatedAt || null,
+      },
+    }
+    llmConfigLoaded.value = true
+  } catch {
+    // 配置读取失败时不阻塞页面加载，后端发送时仍会校验 428
+  }
+}
+
+function handleLlmConfigUpdated({ provider, config }) {
+  const key = provider === 'embedding' ? 'embedding' : 'deepseek'
+  llmConfigs.value = {
+    ...llmConfigs.value,
+    [key]: {
+      configured: Boolean(config?.configured),
+      provider: config?.provider || key,
+      maskedApiKey: config?.maskedApiKey || '',
+      updatedAt: config?.updatedAt || null,
+    },
+  }
+  llmConfigLoaded.value = true
+  if (config?.configured && errorMessage.value.includes('API Key')) {
+    errorMessage.value = ''
+  }
 }
 
 async function loadConversations() {
@@ -332,6 +402,18 @@ async function send() {
 
   if (!userMessage || loading.value || !authenticated.value) return
 
+  if (llmConfigLoaded.value && !llmConfigs.value.deepseek.configured) {
+    errorMessage.value = '请先在右上角「API 设置」中配置您自己的 DeepSeek API Key'
+    openLlmSettings('deepseek')
+    return
+  }
+
+  if (llmConfigLoaded.value && ragEnabled.value && !llmConfigs.value.embedding.configured) {
+    errorMessage.value = '开启知识库问答前，请先在「API 设置」中配置向量模型 API Key'
+    openLlmSettings('embedding')
+    return
+  }
+
   loading.value = true
   errorMessage.value = ''
 
@@ -416,6 +498,25 @@ async function send() {
       }),
       signal: controller.signal,
     });
+    if (response.status === 428) {
+      let detail = '请先配置您自己的 API Key'
+      try {
+        const errJson = await response.json()
+        if (errJson?.message) detail = errJson.message
+      } catch {
+        // ignore
+      }
+      const isEmbedding = detail.includes('向量模型') || detail.includes('Embedding')
+      const missingKey = isEmbedding ? 'embedding' : 'deepseek'
+      llmConfigs.value = {
+        ...llmConfigs.value,
+        [missingKey]: { ...llmConfigs.value[missingKey], configured: false, maskedApiKey: '' },
+      }
+      llmConfigLoaded.value = true
+      openLlmSettings(missingKey)
+      throw new Error(detail)
+    }
+
     if (response.status === 409) {
       throw new Error('当前会话正在生成回答，请稍后重试')
     }
@@ -535,7 +636,7 @@ async function handleLoginSuccess(user) {
   errorMessage.value = ''
 
   try {
-    await loadConversations()
+    await Promise.all([loadConversations(), loadLlmConfig()])
   } catch (error) {
     errorMessage.value = `加载会话失败：${error.message}`
   }
@@ -551,6 +652,23 @@ function handleLogout() {
 
   authenticated.value = false
   currentUsername.value = ''
+  llmSettingsOpen.value = false
+  llmSettingsTab.value = 'deepseek'
+  llmConfigLoaded.value = false
+  llmConfigs.value = {
+    deepseek: {
+      configured: false,
+      provider: 'deepseek',
+      maskedApiKey: '',
+      updatedAt: null,
+    },
+    embedding: {
+      configured: false,
+      provider: 'embedding',
+      maskedApiKey: '',
+      updatedAt: null,
+    },
+  }
 
   conversations.value = []
   messages.value = []
@@ -581,7 +699,7 @@ onMounted(async () => {
   const currentAuthVersion = authVersion
 
   try {
-    await loadConversations()
+    await Promise.all([loadConversations(), loadLlmConfig()])
 
     if (
       currentAuthVersion !== authVersion ||
@@ -644,6 +762,19 @@ onBeforeUnmount(() => {
             <span v-if="currentUsername" class="username">
               {{ currentUsername }}
             </span>
+
+            <button
+              type="button"
+              class="settings-button"
+              :class="{ unconfigured: llmConfigLoaded && !llmConfigs.deepseek.configured }"
+              @click="openLlmSettings('deepseek')"
+            >
+              <span
+                class="settings-dot"
+                :class="llmConfigs.deepseek.configured ? 'ok' : 'warn'"
+              />
+              API 设置
+            </button>
 
             <button class="logout-button" @click="handleLogout">退出登录</button>
           </div>
@@ -753,6 +884,20 @@ onBeforeUnmount(() => {
 
         <div class="composer">
           <Transition name="soft-fade">
+            <div v-if="llmConfigLoaded && !llmConfigs.deepseek.configured" class="api-key-banner">
+              <span>尚未配置您的 DeepSeek API Key，请先配置后再发起对话。</span>
+              <button type="button" class="api-key-banner-btn" @click="openLlmSettings('deepseek')">
+                去配置
+              </button>
+            </div>
+            <div v-else-if="llmConfigLoaded && ragEnabled && !llmConfigs.embedding.configured" class="api-key-banner">
+              <span>已开启知识库问答，请先配置您的向量模型（Embedding）API Key。</span>
+              <button type="button" class="api-key-banner-btn" @click="openLlmSettings('embedding')">
+                去配置
+              </button>
+            </div>
+          </Transition>
+          <Transition name="soft-fade">
             <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
           </Transition>
           <textarea v-model="question" placeholder="给 DeepSeek 发送消息（Enter 发送，Shift+Enter 换行）" rows="3" :disabled="loading"
@@ -803,6 +948,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </main>
+
+      <LlmSettingsModal
+        :open="llmSettingsOpen"
+        :initial-tab="llmSettingsTab"
+        :configs="llmConfigs"
+        @close="llmSettingsOpen = false"
+        @updated="handleLlmConfigUpdated"
+      />
     </div>
   </Transition>
 </template>
@@ -1443,6 +1596,75 @@ onBeforeUnmount(() => {
 .logout-button:hover {
   background: #f8fafc;
   color: #dc2626;
+}
+
+.settings-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.settings-button:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.settings-button.unconfigured {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.settings-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.settings-dot.ok {
+  background: #16a34a;
+}
+
+.settings-dot.warn {
+  background: #d97706;
+}
+
+.api-key-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 13px;
+}
+
+.api-key-banner-btn {
+  padding: 4px 10px;
+  border: 1px solid #d97706;
+  border-radius: 6px;
+  background: #d97706;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.api-key-banner-btn:hover {
+  background: #b45309;
 }
 
 @media (max-width: 640px) {

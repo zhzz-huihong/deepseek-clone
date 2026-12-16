@@ -142,11 +142,51 @@ public class DeepSeekClient {
     }
 
     /**
+     * 校验用户提供的 DeepSeek API Key 是否有效
+     */
+    public void validateApiKey(String apiKey) {
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalArgumentException("API Key 不能为空");
+        }
+        webClient.get()
+                .uri("/models")
+                .headers(headers -> headers.setBearerAuth(apiKey.trim()))
+                .retrieve()
+                .onStatus(
+                        status -> status.value() == 401 || status.value() == 403,
+                        response -> response.bodyToMono(String.class)
+                                .defaultIfEmpty("")
+                                .map(body -> new IllegalArgumentException("API Key 无效或已过期"))
+                )
+                .onStatus(
+                        status -> status.isError(),
+                        response -> response.bodyToMono(String.class)
+                                .defaultIfEmpty("")
+                                .map(body -> new IllegalStateException(
+                                        "DeepSeek 接口校验失败（HTTP " + response.statusCode().value() + "）"
+                                ))
+                )
+                .bodyToMono(String.class)
+                .block(Duration.ofSeconds(15));
+    }
+
+    /**
      * 实现多轮上下文管理，可选开启深度思考模式
      */
     public Flux<StreamChunk> streamChat(
             List<Map<String, String>> messagese,
             boolean thinkingEnabled
+    ) {
+        return streamChat(messagese, thinkingEnabled, null);
+    }
+
+    /**
+     * 实现多轮上下文管理，可选开启深度思考模式，并使用指定用户 API Key
+     */
+    public Flux<StreamChunk> streamChat(
+            List<Map<String, String>> messagese,
+            boolean thinkingEnabled,
+            String apiKey
     ) {
 
         Map<String, Object> request = Map.of(
@@ -156,15 +196,21 @@ public class DeepSeekClient {
                 "stream", true
         );
 
-        return webClient.post()
-                .uri("/chat/completions")
+        WebClient.RequestBodySpec reqSpec = webClient.post()
+                .uri("/chat/completions");
+        if (apiKey != null && !apiKey.isBlank()) {
+            reqSpec = reqSpec.headers(headers -> headers.setBearerAuth(apiKey.trim()));
+        }
+
+        return reqSpec
                 .bodyValue(request)
                 .retrieve()
                 .onStatus(
                         status -> status.value() == 401,
                         response -> response.bodyToMono(String.class)
+                                .defaultIfEmpty("")
                                 .map(body -> new IllegalStateException(
-                                        "DeepSeek API 认证失败，请检查 DEEPSEEK_API_KEY"
+                                        "DeepSeek API 认证失败，请在右上角「API 设置」中检查您的 API Key"
                                 ))
                 )
                 .bodyToFlux(String.class)

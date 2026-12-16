@@ -11,6 +11,8 @@ import com.rh.deepseekserver.search.WebSearchContext;
 import com.rh.deepseekserver.search.WebSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -353,5 +355,101 @@ class ChatServiceTest {
         assertEquals("问题", events.get(0).data());
         assertEquals("message", events.get(1).name());
         assertEquals("好的", events.get(1).data());
+    }
+
+    @Test
+    void shouldRejectWith428WhenUserApiKeyNotConfigured() {
+        UserLlmConfigService llmConfigService = mock(UserLlmConfigService.class);
+        when(llmConfigService.requireApiKey(1L))
+                .thenThrow(new ResponseStatusException(
+                        HttpStatus.PRECONDITION_REQUIRED,
+                        "请先配置您自己的 DeepSeek API Key"
+                ));
+
+        ChatService serviceWithKeyCheck = new ChatService(
+                deepSeekClient,
+                messageService,
+                contextBuilder,
+                conversationService,
+                streamGuard,
+                ragChatOrchestrator,
+                webSearchService,
+                llmConfigService
+        );
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> serviceWithKeyCheck.streamChatEvents(1L, 10L, "问题", false, 5)
+        );
+
+        assertEquals(HttpStatus.PRECONDITION_REQUIRED, ex.getStatusCode());
+        verify(streamGuard, never()).tryAcquire(10L);
+    }
+
+    @Test
+    void shouldPassUserApiKeyToDeepSeekClient() {
+        UserLlmConfigService llmConfigService = mock(UserLlmConfigService.class);
+        when(llmConfigService.requireApiKey(1L)).thenReturn("sk-user-key-123");
+
+        ChatService serviceWithKeyCheck = new ChatService(
+                deepSeekClient,
+                messageService,
+                contextBuilder,
+                conversationService,
+                streamGuard,
+                ragChatOrchestrator,
+                webSearchService,
+                llmConfigService
+        );
+
+        when(ragChatOrchestrator.prepare(1L, "问题", false, 5))
+                .thenReturn(new RagChatOrchestrator.RagPreparedChat(false, null, RagContext.empty()));
+
+        List<Map<String, String>> modelMessages = List.of(
+                Map.of("role", "user", "content", "问题")
+        );
+        when(contextBuilder.build(anyList(), anyString(), anyInt(), isNull(), anyString()))
+                .thenReturn(modelMessages);
+        when(deepSeekClient.streamChat(modelMessages, false, "sk-user-key-123"))
+                .thenReturn(Flux.just(new DeepSeekClient.StreamChunk("", "收到")));
+
+        var events = serviceWithKeyCheck.streamChatEvents(1L, 10L, "问题", false, 5)
+                .collectList()
+                .block();
+
+        assertEquals(1, events.size());
+        assertEquals("message", events.get(0).name());
+        assertEquals("收到", events.get(0).data());
+        verify(deepSeekClient).streamChat(modelMessages, false, "sk-user-key-123");
+    }
+
+    @Test
+    void shouldRejectWith428WhenRagEnabledAndEmbeddingApiKeyMissing() {
+        UserLlmConfigService llmConfigService = mock(UserLlmConfigService.class);
+        when(llmConfigService.requireApiKey(1L)).thenReturn("sk-user-key-123");
+        when(llmConfigService.requireEmbeddingApiKey(1L))
+                .thenThrow(new ResponseStatusException(
+                        HttpStatus.PRECONDITION_REQUIRED,
+                        "请先配置您的向量模型 API Key"
+                ));
+
+        ChatService serviceWithKeyCheck = new ChatService(
+                deepSeekClient,
+                messageService,
+                contextBuilder,
+                conversationService,
+                streamGuard,
+                ragChatOrchestrator,
+                webSearchService,
+                llmConfigService
+        );
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> serviceWithKeyCheck.streamChatEvents(1L, 10L, "问题", true, 5)
+        );
+
+        assertEquals(HttpStatus.PRECONDITION_REQUIRED, ex.getStatusCode());
+        verify(streamGuard, never()).tryAcquire(10L);
     }
 }

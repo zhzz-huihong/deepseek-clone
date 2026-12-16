@@ -32,6 +32,8 @@ app:
     max-context-tokens: 2000
   jwt:
     secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  crypto:
+    secret: test-crypto-master-secret-for-unit-tests
   knowledge:
     storage-path: ./uploads/knowledge
     delete:
@@ -41,7 +43,7 @@ app:
       max-attempts: 8
   embedding:
     base-url: https://maas.qianwenaiapi.com/compatible-mode/v1
-    api-key: ${QWEN_EMBEDDING_API_KEY:sk-ws-H.YRHEXHP.gWoX.MEUCIG4iVXcM9Wroa4HEY6O_io-8KrpA9yNOYcG0uirSt35lAiEA1VicWZalrvGhvFtJK_J7yeEZCMsR9EVwvvhcFu5a_cE}
+    api-key: ${QWEN_EMBEDDING_API_KEY:test-embedding-api-key}
     model: qwen3.7-text-embedding-flash
     dimensions: 1024
     batch-size: 20

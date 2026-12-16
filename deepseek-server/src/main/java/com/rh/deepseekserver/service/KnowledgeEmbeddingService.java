@@ -6,6 +6,7 @@ import com.rh.deepseekserver.config.EmbeddingProperties;
 import com.rh.deepseekserver.dto.ChunkEmbedding;
 import com.rh.deepseekserver.entity.KnowledgeChunk;
 import com.rh.deepseekserver.mapper.KnowledgeChunkMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,6 +21,7 @@ public class KnowledgeEmbeddingService {
     private final KnowledgeChunkMapper chunkMapper;
     private final EmbeddingClient embeddingClient;
     private final EmbeddingProperties properties;
+    private final UserLlmConfigService userLlmConfigService;
 
     public KnowledgeEmbeddingService(
             KnowledgeDocumentService documentService,
@@ -27,10 +29,22 @@ public class KnowledgeEmbeddingService {
             EmbeddingClient embeddingClient,
             EmbeddingProperties properties
     ) {
+        this(documentService, chunkMapper, embeddingClient, properties, null);
+    }
+
+    @Autowired
+    public KnowledgeEmbeddingService(
+            KnowledgeDocumentService documentService,
+            KnowledgeChunkMapper chunkMapper,
+            EmbeddingClient embeddingClient,
+            EmbeddingProperties properties,
+            UserLlmConfigService userLlmConfigService
+    ) {
         this.documentService = documentService;
         this.chunkMapper = chunkMapper;
         this.embeddingClient = embeddingClient;
         this.properties = properties;
+        this.userLlmConfigService = userLlmConfigService;
     }
 
     /**
@@ -66,6 +80,10 @@ public class KnowledgeEmbeddingService {
         List<ChunkEmbedding> result =
                 new ArrayList<>(chunks.size());
 
+        String embeddingApiKey = userLlmConfigService != null
+                ? userLlmConfigService.requireEmbeddingApiKey(userId)
+                : null;
+
         int batchSize = properties.batchSize();
 
         // 4. 按批次调用 Embedding API
@@ -85,9 +103,10 @@ public class KnowledgeEmbeddingService {
                     .map(KnowledgeChunk::getContent)
                     .toList();
 
-            // 5. 调用 Qwen Embedding
-            List<float[]> vectors =
-                    embeddingClient.embedBatch(texts);
+            // 5. 调用向量模型（优先使用当前用户配置的 Key）
+            List<float[]> vectors = embeddingApiKey != null
+                    ? embeddingClient.embedBatch(texts, embeddingApiKey)
+                    : embeddingClient.embedBatch(texts);
 
             if (vectors.size() != batch.size()) {
                 throw new IllegalStateException(
@@ -116,15 +135,25 @@ public class KnowledgeEmbeddingService {
     }
 
     /**
-     * 用户问题向量化。
-     *
-     * Day 5 的 RAG 检索将使用这个方法。
+     * 用户问题向量化（兼容旧调用）。
      */
     public float[] embedQuery(String question) {
+        return embedQuery(null, question);
+    }
+
+    /**
+     * 使用当前用户配置的向量模型 Key 进行问题向量化。
+     */
+    public float[] embedQuery(Long userId, String question) {
 
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException(
                     "问题不能为空");
+        }
+
+        if (userLlmConfigService != null && userId != null) {
+            String embeddingApiKey = userLlmConfigService.requireEmbeddingApiKey(userId);
+            return embeddingClient.embed(question.trim(), embeddingApiKey);
         }
 
         return embeddingClient.embed(question.trim());

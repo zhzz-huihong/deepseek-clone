@@ -120,9 +120,9 @@ public class KnowledgeVectorService {
                     "topK 必须在 1~20 之间");
         }
 
-        // Day 3：问题向量化
+        // Day 3：问题向量化（使用当前用户的向量模型 Key）
         float[] queryVector =
-                embeddingService.embedQuery(question);
+                embeddingService.embedQuery(userId, question);
 
         // 按当前用户过滤
         List<VectorSearchResult> hits =

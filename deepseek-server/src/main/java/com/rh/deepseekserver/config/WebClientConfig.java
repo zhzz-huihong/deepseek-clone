@@ -11,13 +11,10 @@ public class WebClientConfig {
     @Bean
     public WebClient deepSeekWebClient(
             WebClient.Builder builder,
-            @Value("${deepseek.base-url}") String baseUrl,
-            @Value("${deepseek.api-key}") String apiKey) {
+            @Value("${deepseek.base-url}") String baseUrl) {
 
         return builder
                 .baseUrl(baseUrl)
-                .defaultHeader(
-                        "Authorization", "Bearer " + apiKey)
                 .build();
     }
 }

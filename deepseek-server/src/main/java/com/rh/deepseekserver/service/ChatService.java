@@ -36,6 +36,7 @@ public class ChatService {
     private final ConversationStreamGuard streamGuard;
     private final RagChatOrchestrator ragChatOrchestrator;
     private final WebSearchService webSearchService;
+    private final UserLlmConfigService userLlmConfigService;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChatService.class);
 
     /**
@@ -101,7 +102,6 @@ public class ChatService {
         );
     }
 
-    @Autowired
     public ChatService(
             DeepSeekClient deepSeekClient,
             ChatMessageService messageService,
@@ -111,6 +111,29 @@ public class ChatService {
             RagChatOrchestrator ragChatOrchestrator,
             WebSearchService webSearchService
     ) {
+        this(
+                deepSeekClient,
+                messageService,
+                contextBuilder,
+                conversationService,
+                streamGuard,
+                ragChatOrchestrator,
+                webSearchService,
+                null
+        );
+    }
+
+    @Autowired
+    public ChatService(
+            DeepSeekClient deepSeekClient,
+            ChatMessageService messageService,
+            ContextBuilder contextBuilder,
+            ConversationService conversationService,
+            ConversationStreamGuard streamGuard,
+            RagChatOrchestrator ragChatOrchestrator,
+            WebSearchService webSearchService,
+            UserLlmConfigService userLlmConfigService
+    ) {
         this.deepSeekClient = deepSeekClient;
         this.messageService = messageService;
         this.contextBuilder = contextBuilder;
@@ -118,6 +141,7 @@ public class ChatService {
         this.streamGuard = streamGuard;
         this.ragChatOrchestrator = ragChatOrchestrator;
         this.webSearchService = webSearchService;
+        this.userLlmConfigService = userLlmConfigService;
     }
 
     /**
@@ -173,6 +197,7 @@ public class ChatService {
                 conversationId,
                 message,
                 blockingRagPreparation,
+                false,
                 false
         )
                 .filter(event -> "message".equals(event.name()))
@@ -264,7 +289,8 @@ public class ChatService {
                             webPrepared.context().citations()
                     );
                 },
-                thinkingEnabled
+                thinkingEnabled,
+                ragEnabled
         );
     }
 
@@ -298,7 +324,8 @@ public class ChatService {
             Long conversationId,
             String message,
             Supplier<RagInput> blockingRagPreparation,
-            boolean thinkingEnabled
+            boolean thinkingEnabled,
+            boolean ragEnabled
     ) {
         // 注意：这里的 userId 必须来自已验证的 JWT 身份
         if (userId == null) {
@@ -318,6 +345,14 @@ public class ChatService {
             );
         }
 
+        // 校验用户是否已配置自己的 API Key（未配置则返回 HTTP 428）
+        String userApiKey = userLlmConfigService != null
+                ? userLlmConfigService.requireApiKey(userId)
+                : null;
+        if (ragEnabled && userLlmConfigService != null) {
+            userLlmConfigService.requireEmbeddingApiKey(userId);
+        }
+
         // 在返回 Flux 前获取生成权，以便同步返回 409
         if (!streamGuard.tryAcquire(conversationId)) {
             throw new ResponseStatusException(
@@ -332,7 +367,8 @@ public class ChatService {
                         conversationId,
                         message,
                         blockingRagPreparation,
-                        thinkingEnabled
+                        thinkingEnabled,
+                        userApiKey
                 )
         ).doFinally(signal -> {
             streamGuard.release(conversationId);
@@ -347,7 +383,8 @@ public class ChatService {
             Long conversationId,
             String message,
             Supplier<RagInput> blockingRagPreparation,
-            boolean thinkingEnabled
+            boolean thinkingEnabled,
+            String userApiKey
     ) {
         // 每个订阅独立维护缓冲区与最终状态
         StringBuilder buffer = new StringBuilder();
@@ -431,7 +468,21 @@ public class ChatService {
                                     ));
 
                     Flux<ChatStreamEvent> content;
-                    if (thinkingEnabled) {
+                    if (userApiKey != null) {
+                        content = deepSeekClient.streamChat(prepared.messages(), thinkingEnabled, userApiKey)
+                                .flatMapIterable(chunk -> {
+                                    List<ChatStreamEvent> events = new ArrayList<>(2);
+                                    if (thinkingEnabled && chunk.hasReasoning()) {
+                                        reasoningBuffer.append(chunk.reasoning());
+                                        events.add(ChatStreamEvent.reasoning(chunk.reasoning()));
+                                    }
+                                    if (chunk.hasContent()) {
+                                        buffer.append(chunk.content());
+                                        events.add(ChatStreamEvent.message(chunk.content()));
+                                    }
+                                    return events;
+                                });
+                    } else if (thinkingEnabled) {
                         content = deepSeekClient.streamChat(prepared.messages(), true)
                                 .flatMapIterable(chunk -> {
                                     List<ChatStreamEvent> events = new ArrayList<>(2);

@@ -18,9 +18,10 @@ public record EmbeddingProperties(
                     "Embedding base-url 不能为空");
         }
 
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Embedding API Key 不能为空");
+        if (apiKey == null) {
+            apiKey = "";
+        } else {
+            apiKey = apiKey.trim();
         }
 
         if (model == null || model.isBlank()) {

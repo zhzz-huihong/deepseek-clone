@@ -27,16 +27,39 @@ public class EmbeddingClient {
 
         this.webClient = builder
                 .baseUrl(properties.baseUrl())
-                .defaultHeaders(headers ->
-                        headers.setBearerAuth(properties.apiKey()))
                 .build();
+    }
+
+    /**
+     * 校验用户提供的向量模型 API Key 是否有效。
+     */
+    public void validateApiKey(String apiKey) {
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalArgumentException("向量模型 API Key 不能为空");
+        }
+        try {
+            embedBatch(List.of("ping"), apiKey.trim());
+        } catch (IllegalStateException e) {
+            if (e.getCause() instanceof WebClientResponseException wcre
+                    && (wcre.getStatusCode().value() == 401 || wcre.getStatusCode().value() == 403)) {
+                throw new IllegalArgumentException("向量模型 API Key 无效或已过期");
+            }
+            throw e;
+        }
     }
 
     /**
      * 单条文本向量化。
      */
     public float[] embed(String text) {
-        return embedBatch(List.of(text)).get(0);
+        return embed(text, null);
+    }
+
+    /**
+     * 使用指定用户 API Key 进行单条文本向量化。
+     */
+    public float[] embed(String text, String apiKey) {
+        return embedBatch(List.of(text), apiKey).get(0);
     }
 
     /**
@@ -45,6 +68,22 @@ public class EmbeddingClient {
      * 返回结果顺序与输入顺序一致。
      */
     public List<float[]> embedBatch(List<String> texts) {
+        return embedBatch(texts, null);
+    }
+
+    /**
+     * 使用指定用户 API Key 进行批量向量化。
+     */
+    public List<float[]> embedBatch(List<String> texts, String apiKey) {
+
+        String effectiveKey = (apiKey != null && !apiKey.isBlank())
+                ? apiKey.trim()
+                : properties.apiKey();
+
+        if (effectiveKey == null || effectiveKey.isBlank()) {
+            throw new IllegalStateException(
+                    "未配置向量模型 API Key，请先在右上角「API 设置」中配置");
+        }
 
         if (texts == null || texts.isEmpty()) {
             throw new IllegalArgumentException(
@@ -74,6 +113,7 @@ public class EmbeddingClient {
         try {
             JsonNode response = webClient.post()
                     .uri("/embeddings")
+                    .headers(headers -> headers.setBearerAuth(effectiveKey))
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(request)
                     .retrieve()

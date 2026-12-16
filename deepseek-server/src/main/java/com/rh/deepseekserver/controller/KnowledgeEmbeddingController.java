@@ -57,6 +57,7 @@ public class KnowledgeEmbeddingController {
         }
 
         float[] vector = service.embedQuery(
+                CurrentUser.id(),
                 request.text());
 
         return new VectorPreview(

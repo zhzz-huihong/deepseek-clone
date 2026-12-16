@@ -22,7 +22,6 @@ mybatis:
 
 deepseek:
   base-url: https://api.deepseek.com
-  api-key: ${DEEPSEEK_API_KEY:sk-8726d3d20d1d48e99008e4808f9daab7}  # $env:DEEPSEEK_API_KEY="sk-8726d3d20d1d48e99008e4808f9daab7"  只对当前会话的power shell有效
   model: deepseek-flash
 
 app:
@@ -39,6 +38,8 @@ app:
     max-context-tokens: 2000
   jwt:
     secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+  crypto:
+    secret: ${APP_CRYPTO_SECRET:deepseek-clone-local-aes-master-secret-change-in-prod}
   knowledge:
     storage-path: ./uploads/knowledge
     delete:
@@ -48,7 +49,7 @@ app:
       max-attempts: 8
   embedding:
     base-url: https://maas.qianwenaiapi.com/compatible-mode/v1
-    api-key: ${QWEN_EMBEDDING_API_KEY:sk-ws-H.YRHEXHP.gWoX.MEUCIG4iVXcM9Wroa4HEY6O_io-8KrpA9yNOYcG0uirSt35lAiEA1VicWZalrvGhvFtJK_J7yeEZCMsR9EVwvvhcFu5a_cE}
+    api-key: ${QWEN_EMBEDDING_API_KEY:}
     model: qwen3.7-text-embedding-flash
     dimensions: 1024
     batch-size: 20

@@ -1,7 +1,7 @@
 前端项目启动  npm run dev
 后端项目启动
 $env:DB_PASSWORD="deepseek"
-$env:DEEPSEEK_API_KEY="sk-8726d3d20d1d48e99008e4808f9daab7"
+$env:QWEN_EMBEDDING_API_KEY="<your-qwen-embedding-api-key>" # 如需使用知识库向量化功能再配置；DeepSeek API Key 由用户在前端「API 设置」中自行配置
 $env:JWT_SECRET = -join (
     1..64 | ForEach-Object {
         '0123456789abcdef'[(Get-Random -Maximum 16)]
