@@ -21,7 +21,7 @@ public interface ChatMessageMapper {
     int insert(ChatMessage message);
 
     @Select("""
-        SELECT id, conversation_id, role, content,
+        SELECT id, conversation_id, role, content, reasoning_content,
                status, prompt_tokens, completion_tokens,
                created_at
         FROM chat_message
@@ -41,6 +41,20 @@ public interface ChatMessageMapper {
     int updateContentAndStatus(
             @Param("id") Long id,
             @Param("content") String content,
+            @Param("status") String status
+    );
+
+    @Update("""
+        UPDATE chat_message
+        SET content = #{content},
+            reasoning_content = #{reasoningContent},
+            status = #{status}
+        WHERE id = #{id}
+        """)
+    int updateContentReasoningAndStatus(
+            @Param("id") Long id,
+            @Param("content") String content,
+            @Param("reasoningContent") String reasoningContent,
             @Param("status") String status
     );
 }

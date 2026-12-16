@@ -33,6 +33,32 @@ public class ChatMessageService {
         return message;
     }
 
+    /**
+     * 在同一个事务中创建一轮用户消息和待生成的 AI 消息。
+     * 避免用户消息写入成功、AI 消息创建失败后留下半轮数据。
+     */
+    @Transactional
+    public ChatMessage startExchange(
+            Long conversationId,
+            String userContent) {
+
+        ChatMessage user = new ChatMessage();
+        user.setConversationId(conversationId);
+        user.setRole("user");
+        user.setContent(userContent);
+        user.setStatus("COMPLETED");
+        mapper.insert(user);
+
+        ChatMessage assistant = new ChatMessage();
+        assistant.setConversationId(conversationId);
+        assistant.setRole("assistant");
+        assistant.setContent("");
+        assistant.setStatus("STREAMING");
+        mapper.insert(assistant);
+
+        return assistant;
+    }
+
     @Transactional
     public void update(
             Long id,
@@ -41,6 +67,24 @@ public class ChatMessageService {
 
         int rows = mapper.updateContentAndStatus(
                 id, content, status
+        );
+
+        if (rows != 1) {
+            throw new IllegalStateException(
+                    "消息更新失败，ID：" + id
+            );
+        }
+    }
+
+    @Transactional
+    public void update(
+            Long id,
+            String content,
+            String reasoningContent,
+            String status) {
+
+        int rows = mapper.updateContentReasoningAndStatus(
+                id, content, reasoningContent, status
         );
 
         if (rows != 1) {

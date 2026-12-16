@@ -1,5 +1,7 @@
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
+import "highlight.js/styles/github.css";
+import { renderMarkdown } from "./utils/markdown.js";
 import ConversationSidebar from "./components/ConversationSidebar.vue";
 import AuthView from "./components/AuthView.vue";
 import { getToken, clearToken, apiFetch } from "./api/http";
@@ -15,17 +17,31 @@ const conversations = ref([]);
 const activeConversationId = ref(null);
 const messages = ref([]);
 const question = ref("");
+const ragEnabled = ref(false);
+const ragTopK = ref(5);
+const thinkingEnabled = ref(false);
+const webSearchEnabled = ref(false);
 const loading = ref(false);
 const errorMessage = ref("");
 const messagesElement = ref(null);
 
 const authenticated = ref(Boolean(getToken()));
 const currentUsername = ref("");
+const creatingConversation = ref(false);
+const activeConversationTitle = computed(() => {
+  if (!activeConversationId.value) return "新对话";
+  const item = conversations.value.find(
+    (c) => c.id === activeConversationId.value
+  );
+  return item?.title || `会话 #${activeConversationId.value}`;
+});
 let abortController = null;
 let selectionVersion = 0;
 let sendingVersion = 0;
 let authVersion = 0
 let conversationLoadVersion = 0
+let loadedConversationId = null
+const emptyConversationIds = new Set()
 
 function scrollToBottom() {
   nextTick(() => {
@@ -33,6 +49,29 @@ function scrollToBottom() {
       messagesElement.value.scrollTop = messagesElement.value.scrollHeight;
     }
   });
+}
+
+async function handleMessageListClick(event) {
+  const button = event.target?.closest?.(".md-copy-btn");
+  if (!button) return;
+
+  const codeEl = button.closest(".md-code-block")?.querySelector("pre code");
+  const codeText = codeEl?.textContent ?? "";
+  if (!codeText) return;
+
+  try {
+    await navigator.clipboard.writeText(codeText);
+    const original = button.textContent;
+    button.textContent = "已复制";
+    setTimeout(() => {
+      button.textContent = original || "复制";
+    }, 1500);
+  } catch {
+    button.textContent = "复制失败";
+    setTimeout(() => {
+      button.textContent = "复制";
+    }, 1500);
+  }
 }
 
 function stopGeneration() {
@@ -77,6 +116,7 @@ async function selectConversation(id) {
   if (loading.value) stopGeneration();
   const version = ++selectionVersion;
   activeConversationId.value = id;
+  loadedConversationId = null;
   messages.value = [];
   errorMessage.value = "";
   localStorage.setItem("activeConversationId", String(id));
@@ -88,8 +128,16 @@ async function selectConversation(id) {
       id: item.id,
       role: item.role,
       content: item.content ?? "",
+      reasoning: item.reasoningContent ?? "",
+      reasoningExpanded: false,
       status: item.status,
     }));
+    loadedConversationId = id;
+    if (messages.value.length === 0) {
+      emptyConversationIds.add(id);
+    } else {
+      emptyConversationIds.delete(id);
+    }
     scrollToBottom();
   } catch (error) {
     if (version === selectionVersion)
@@ -98,11 +146,39 @@ async function selectConversation(id) {
 }
 
 async function newConversation() {
+  if (creatingConversation.value) {
+    return
+  }
+
+  // 当前已处于一个空白对话中，不重复创建新对话
+  if (
+    activeConversationId.value != null &&
+    loadedConversationId === activeConversationId.value &&
+    messages.value.length === 0
+  ) {
+    errorMessage.value = ''
+    return
+  }
+
+  // 列表中已存在刚新建且尚未发送消息的空对话时，直接切换过去，不重复创建
+  const existingEmpty = conversations.value.find(
+    item => emptyConversationIds.has(item.id)
+  )
+  if (existingEmpty) {
+    if (activeConversationId.value !== existingEmpty.id) {
+      await selectConversation(existingEmpty.id)
+    } else {
+      errorMessage.value = ''
+    }
+    return
+  }
+
   stopGeneration()
 
   // stopGeneration 已经递增 sendingVersion
   const version = sendingVersion
   const currentAuthVersion = authVersion
+  creatingConversation.value = true
 
   try {
     const conversation = await createConversation()
@@ -115,6 +191,7 @@ async function newConversation() {
       return
     }
 
+    emptyConversationIds.add(conversation.id)
     await loadConversations()
 
     if (
@@ -135,6 +212,8 @@ async function newConversation() {
       errorMessage.value =
         `创建会话失败：${error.message}`
     }
+  } finally {
+    creatingConversation.value = false
   }
 }
 
@@ -159,6 +238,7 @@ async function removeConversation(id) {
       return
     }
 
+    emptyConversationIds.delete(id)
     conversations.value = conversations.value.filter(
       item => item.id !== id
     )
@@ -166,6 +246,7 @@ async function removeConversation(id) {
     if (activeConversationId.value === id) {
       ++selectionVersion
       activeConversationId.value = null
+      loadedConversationId = null
       messages.value = []
       localStorage.removeItem('activeConversationId')
     }
@@ -284,6 +365,8 @@ async function send() {
   }
 
   const conversationId = activeConversationId.value;
+  loadedConversationId = conversationId;
+  emptyConversationIds.delete(conversationId);
   const controller = new AbortController();
   abortController = controller;
   question.value = "";
@@ -296,6 +379,13 @@ async function send() {
   const assistant = reactive({
     role: "assistant",
     content: "",
+    reasoning: "",
+    reasoningExpanded: true,
+    thinkingEnabled: thinkingEnabled.value,
+    webSearchEnabled: webSearchEnabled.value,
+    webSources: [],
+    webSourcesExpanded: true,
+    sources: [],
     status: "STREAMING",
   });
   messages.value.push(assistant);
@@ -314,6 +404,10 @@ async function send() {
       body: JSON.stringify({
         conversationId,
         message: userMessage,
+        ragEnabled: ragEnabled.value,
+        topK: ragTopK.value,
+        thinkingEnabled: thinkingEnabled.value,
+        webSearchEnabled: webSearchEnabled.value,
       }),
       signal: controller.signal,
     });
@@ -345,6 +439,40 @@ async function send() {
         receivedError = true;
         assistant.status = "FAILED";
         errorMessage.value = data || "AI 生成失败";
+      } else if (event === "sources") {
+        let payload;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          throw new Error("引用来源数据格式错误");
+        }
+        assistant.sources = Array.isArray(payload.sources)
+          ? payload.sources
+          : [];
+      } else if (event === "web_sources") {
+        let payload;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          throw new Error("联网来源数据格式错误");
+        }
+        assistant.webSources = Array.isArray(payload.sources)
+          ? payload.sources
+          : [];
+        scrollToBottom();
+      } else if (event === "title") {
+        const newTitle = data.trim();
+        if (newTitle) {
+          const item = conversations.value.find(
+            (c) => c.id === conversationId
+          );
+          if (item) {
+            item.title = newTitle;
+          }
+        }
+      } else if (event === "reasoning") {
+        assistant.reasoning += data;
+        scrollToBottom();
       } else if (event === "message") {
         // assistant 是 reactive 对象，每次追加都会触发界面更新
         assistant.content += data;
@@ -396,6 +524,9 @@ async function handleLoginSuccess(user) {
   conversations.value = []
   messages.value = []
   activeConversationId.value = null
+  loadedConversationId = null
+  emptyConversationIds.clear()
+  creatingConversation.value = false
   errorMessage.value = ''
 
   try {
@@ -419,6 +550,9 @@ function handleLogout() {
   conversations.value = []
   messages.value = []
   activeConversationId.value = null
+  loadedConversationId = null
+  emptyConversationIds.clear()
+  creatingConversation.value = false
   question.value = ''
   errorMessage.value = ''
 
@@ -499,9 +633,7 @@ onBeforeUnmount(() => {
     <main class="chat-main">
       <header class="chat-header">
         <h2>DeepSeek Clone</h2>
-        <span class="subtitle">{{
-          activeConversationId ? `会话 #${activeConversationId}` : "新对话"
-        }}</span>
+        <span class="subtitle">{{ activeConversationTitle }}</span>
         <div class="header-actions">
           <span v-if="currentUsername" class="username">
             {{ currentUsername }}
@@ -511,7 +643,7 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <div ref="messagesElement" class="message-list">
+      <div ref="messagesElement" class="message-list" @click="handleMessageListClick">
         <div v-if="messages.length === 0" class="empty-state">
           开始一个新对话吧
         </div>
@@ -521,10 +653,77 @@ onBeforeUnmount(() => {
             <div class="role-label">
               {{ item.role === "user" ? "你" : "DeepSeek" }}
             </div>
-            <div class="message-content">
-              {{
-                item.content || (item.status === "STREAMING" ? "正在思考…" : "")
-              }}
+            <div
+              v-if="item.role === 'assistant' && item.status === 'STREAMING' && item.webSearchEnabled && !item.webSources?.length && !item.content && !item.reasoning"
+              class="search-status"
+            >
+              正在联网搜索…
+            </div>
+            <div
+              v-if="item.role === 'assistant' && (item.reasoning || (item.status === 'STREAMING' && item.thinkingEnabled && !item.content))"
+              class="reasoning-box"
+            >
+              <button
+                type="button"
+                class="reasoning-toggle"
+                @click="item.reasoningExpanded = !item.reasoningExpanded"
+              >
+                <span>
+                  {{
+                    item.status === "STREAMING" && !item.content
+                      ? "深度思考中…"
+                      : "已深度思考"
+                  }}
+                </span>
+                <span class="reasoning-arrow">{{ item.reasoningExpanded ? "▾" : "▸" }}</span>
+              </button>
+              <div v-if="item.reasoningExpanded" class="reasoning-content">
+                {{ item.reasoning || "正在思考…" }}
+              </div>
+            </div>
+            <div
+              v-if="item.role === 'assistant' && (item.content || (item.status === 'STREAMING' && !item.thinkingEnabled && !item.webSearchEnabled))"
+              class="markdown-body"
+              v-html="item.content ? renderMarkdown(item.content) : '正在思考…'"
+            />
+            <div
+              v-else-if="item.role === 'user'"
+              class="message-content"
+            >
+              {{ item.content }}
+            </div>
+            <div v-if="item.webSources?.length" class="message-sources">
+              <button
+                type="button"
+                class="reasoning-toggle"
+                @click="item.webSourcesExpanded = !item.webSourcesExpanded"
+              >
+                <span>联网搜索来源（{{ item.webSources.length }}）</span>
+                <span class="reasoning-arrow">{{ item.webSourcesExpanded ? "▾" : "▸" }}</span>
+              </button>
+              <div v-if="item.webSourcesExpanded" class="web-source-list">
+                <a
+                  v-for="source in item.webSources"
+                  :key="`${source.citation}-${source.url}`"
+                  :href="source.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="web-source-item"
+                  :title="source.snippet || source.title"
+                >
+                  <span class="web-source-citation">{{ source.citation }}</span>
+                  <span class="web-source-title">{{ source.title }}</span>
+                  <span v-if="source.source" class="web-source-host">{{ source.source }}</span>
+                </a>
+              </div>
+            </div>
+            <div v-if="item.sources?.length" class="message-sources">
+              <div class="sources-title">引用来源</div>
+              <div v-for="source in item.sources" :key="`${source.documentId}-${source.chunkId}`" class="source-item">
+                <span>{{ source.citation }}</span>
+                <span>{{ source.filename || `文档 ${source.documentId}` }}</span>
+                <span v-if="source.chunkIndex != null">片段 {{ source.chunkIndex }}</span>
+              </div>
             </div>
             <div v-if="item.status === 'FAILED' || item.status === 'CANCELLED'" class="status-note">
               {{ item.status === "FAILED" ? "生成失败" : "已取消" }}
@@ -538,12 +737,44 @@ onBeforeUnmount(() => {
         <textarea v-model="question" placeholder="给 DeepSeek 发送消息（Enter 发送，Shift+Enter 换行）" rows="3" :disabled="loading"
           @keydown.enter.exact.prevent="send" />
         <div class="composer-actions">
-          <button v-if="loading" class="stop-button" @click="stopGeneration">
-            停止生成
-          </button>
-          <button v-else class="send-button" :disabled="!question.trim()" @click="send">
-            发送
-          </button>
+          <div class="rag-controls">
+            <button
+              type="button"
+              class="mode-toggle"
+              :class="{ active: thinkingEnabled }"
+              :disabled="loading"
+              @click="thinkingEnabled = !thinkingEnabled"
+            >
+              深度思考
+            </button>
+            <button
+              type="button"
+              class="mode-toggle"
+              :class="{ active: webSearchEnabled }"
+              :disabled="loading"
+              @click="webSearchEnabled = !webSearchEnabled"
+            >
+              智能搜索
+            </button>
+            <label class="rag-toggle">
+              <input v-model="ragEnabled" type="checkbox" :disabled="loading" />
+              知识库问答
+            </label>
+            <label v-if="ragEnabled" class="rag-top-k">
+              检索数量
+              <select v-model.number="ragTopK" :disabled="loading">
+                <option v-for="value in 10" :key="value" :value="value">{{ value }}</option>
+              </select>
+            </label>
+          </div>
+          <div>
+            <button v-if="loading" class="stop-button" @click="stopGeneration">
+              停止生成
+            </button>
+            <button v-else class="send-button" :disabled="!question.trim()" @click="send">
+              发送
+            </button>
+          </div>
         </div>
       </div>
     </main>
@@ -599,6 +830,27 @@ onBeforeUnmount(() => {
   margin-top: 20vh;
 }
 
+.message-sources {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e5e7eb;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.sources-title {
+  margin-bottom: 6px;
+  color: #374151;
+  font-weight: 600;
+}
+
+.source-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 .message-row {
   display: flex;
   margin-bottom: 20px;
@@ -637,6 +889,246 @@ onBeforeUnmount(() => {
   line-height: 1.65;
 }
 
+.markdown-body {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body :deep(> *:first-child) {
+  margin-top: 0;
+}
+
+.markdown-body :deep(> *:last-child) {
+  margin-bottom: 0;
+}
+
+.markdown-body :deep(p) {
+  margin: 0.55em 0;
+}
+
+.markdown-body :deep(h1),
+.markdown-body :deep(h2),
+.markdown-body :deep(h3),
+.markdown-body :deep(h4) {
+  margin: 0.9em 0 0.45em;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #111827;
+}
+
+.markdown-body :deep(h1) {
+  font-size: 1.35em;
+}
+
+.markdown-body :deep(h2) {
+  font-size: 1.2em;
+}
+
+.markdown-body :deep(h3) {
+  font-size: 1.08em;
+}
+
+.markdown-body :deep(ul),
+.markdown-body :deep(ol) {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+
+.markdown-body :deep(li) {
+  margin: 0.25em 0;
+}
+
+.markdown-body :deep(blockquote) {
+  margin: 0.65em 0;
+  padding: 6px 12px;
+  border-left: 3px solid #93c5fd;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 0 6px 6px 0;
+}
+
+.markdown-body :deep(code:not(.hljs)) {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #e2e8f0;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+}
+
+.markdown-body :deep(.md-code-block) {
+  margin: 0.75em 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.markdown-body :deep(.md-code-header) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 12px;
+  color: #475569;
+}
+
+.markdown-body :deep(.md-code-lang) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-transform: lowercase;
+}
+
+.markdown-body :deep(.md-copy-btn) {
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.markdown-body :deep(.md-copy-btn:hover) {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.markdown-body :deep(.md-code-block pre) {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.markdown-body :deep(.md-code-block pre code.hljs) {
+  padding: 0;
+  background: transparent;
+}
+
+.markdown-body :deep(table) {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  margin: 0.75em 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.markdown-body :deep(th),
+.markdown-body :deep(td) {
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  text-align: left;
+}
+
+.markdown-body :deep(th) {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+
+.markdown-body :deep(a) {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.markdown-body :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.markdown-body :deep(hr) {
+  margin: 0.9em 0;
+  border: 0;
+  border-top: 1px solid #e2e8f0;
+}
+
+.reasoning-box {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-left: 3px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.reasoning-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reasoning-toggle:hover {
+  color: #1d4ed8;
+}
+
+.reasoning-arrow {
+  font-size: 11px;
+}
+
+.reasoning-content {
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.search-status {
+  margin-bottom: 8px;
+  color: #2563eb;
+  font-size: 12px;
+}
+
+.web-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.web-source-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: #334155;
+  text-decoration: none;
+  line-height: 1.45;
+}
+
+.web-source-item:hover .web-source-title {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+.web-source-citation {
+  color: #2563eb;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.web-source-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.web-source-host {
+  color: #94a3b8;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 .status-note {
   color: #b45309;
   font-size: 12px;
@@ -667,8 +1159,33 @@ onBeforeUnmount(() => {
 
 .composer-actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   margin-top: 8px;
+}
+
+.rag-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.rag-toggle,
+.rag-top-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rag-top-k select {
+  padding: 4px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
 }
 
 .composer-actions button {
@@ -676,6 +1193,33 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 9px;
   cursor: pointer;
+}
+
+.composer-actions button.mode-toggle {
+  padding: 5px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #fff;
+  color: #475569;
+  font-size: 13px;
+  transition: all 0.15s ease;
+}
+
+.composer-actions button.mode-toggle:hover:not(:disabled) {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.composer-actions button.mode-toggle.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.composer-actions button.mode-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .send-button {

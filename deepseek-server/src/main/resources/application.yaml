@@ -9,6 +9,12 @@ spring:
     url: jdbc:mysql://localhost:3306/deepseek_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: ${DB_USERNAME:deepseek}
     password: ${DB_PASSWORD:deepseek}  # $env:DB_PASSWORD="deepseek"  只对当前会话的power shell有效
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 20MB
+      max-request-size: 21MB
+
 
 mybatis:
   configuration:
@@ -20,5 +26,36 @@ deepseek:
   model: deepseek-flash
 
 app:
+  rag:
+    enabled: true
+    default-top-k: 5
+    max-top-k: 10
+    max-context-tokens: 2500
+    min-score: 0.3
+  web-search:
+    enabled: true
+    max-results: 5
+    timeout-seconds: 10
+    max-context-tokens: 2000
   jwt:
     secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+  knowledge:
+    storage-path: ./uploads/knowledge
+    delete:
+      batch-size: 10
+      lease-seconds: 300
+      fixed-delay-ms: 30000
+      max-attempts: 8
+  embedding:
+    base-url: https://maas.qianwenaiapi.com/compatible-mode/v1
+    api-key: ${QWEN_EMBEDDING_API_KEY:sk-ws-H.YRHEXHP.gWoX.MEUCIG4iVXcM9Wroa4HEY6O_io-8KrpA9yNOYcG0uirSt35lAiEA1VicWZalrvGhvFtJK_J7yeEZCMsR9EVwvvhcFu5a_cE}
+    model: qwen3.7-text-embedding-flash
+    dimensions: 1024
+    batch-size: 20
+    timeout-seconds: 60
+  qdrant:
+    base-url: http://localhost:16333
+    collection: knowledge_chunks
+    dimensions: 1024  #与 app.embedding.dimensions 保持一致
+    timeout-seconds: 60
+    api-key: ${QDRANT_API_KEY:}

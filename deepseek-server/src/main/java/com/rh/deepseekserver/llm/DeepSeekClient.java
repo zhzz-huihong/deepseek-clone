@@ -15,6 +15,23 @@ import java.util.Map;
 @Component
 public class DeepSeekClient {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    public record StreamChunk(String reasoning, String content) {
+        public StreamChunk {
+            reasoning = reasoning == null ? "" : reasoning;
+            content = content == null ? "" : content;
+        }
+
+        public boolean hasReasoning() {
+            return !reasoning.isEmpty();
+        }
+
+        public boolean hasContent() {
+            return !content.isEmpty();
+        }
+    }
+
     private final WebClient webClient;
     private final String model;
 
@@ -116,16 +133,26 @@ public class DeepSeekClient {
 
 
     /**
-     * 实现多轮上下文管理
-     * @param messagese
-     * @return
+     * 实现多轮上下文管理（关闭深度思考）
      */
     public Flux<String> streamChat(List<Map<String, String>> messagese) {
+        return streamChat(messagese, false)
+                .filter(StreamChunk::hasContent)
+                .map(StreamChunk::content);
+    }
+
+    /**
+     * 实现多轮上下文管理，可选开启深度思考模式
+     */
+    public Flux<StreamChunk> streamChat(
+            List<Map<String, String>> messagese,
+            boolean thinkingEnabled
+    ) {
 
         Map<String, Object> request = Map.of(
                 "model", model,
                 "messages", messagese,
-                "thinking", Map.of("type", "disabled"),
+                "thinking", Map.of("type", thinkingEnabled ? "enabled" : "disabled"),
                 "stream", true
         );
 
@@ -151,19 +178,19 @@ public class DeepSeekClient {
                 )
                 .map(data -> {
                     try {
-                        JsonNode json = new ObjectMapper()
-                                .readTree(data);
-
-                        return json.path("choices")
+                        JsonNode json = OBJECT_MAPPER.readTree(data);
+                        JsonNode delta = json.path("choices")
                                 .path(0)
-                                .path("delta")
-                                .path("content")
-                                .asText("");
+                                .path("delta");
+
+                        String reasoning = delta.path("reasoning_content").asText("");
+                        String content = delta.path("content").asText("");
+                        return new StreamChunk(reasoning, content);
                     } catch (JsonProcessingException e) {
                         throw new IllegalStateException(
                                 "解析 DeepSeek 响应失败", e);
                     }
                 })
-                .filter(content -> !content.isEmpty());
+                .filter(chunk -> chunk.hasReasoning() || chunk.hasContent());
     }
 }
