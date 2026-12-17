@@ -2,12 +2,12 @@
 FROM maven:3.9-eclipse-temurin-17 AS builder
 WORKDIR /build
 
-# 先仅复制 pom.xml 充分利用 Docker 依赖层缓存
-COPY pom.xml ./
-RUN mvn -B -q dependency:go-offline
+# 先仅复制 pom.xml 与阿里云镜像配置，充分利用 Docker 依赖层缓存
+COPY pom.xml settings.docker.xml ./
+RUN mvn -B -q -s settings.docker.xml dependency:go-offline
 
 COPY src ./src
-RUN mvn -B -q -DskipTests clean package
+RUN mvn -B -q -s settings.docker.xml -DskipTests clean package
 
 # ---- Stage 2: Runtime JRE 17 ----
 FROM eclipse-temurin:17-jre-jammy
