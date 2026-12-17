@@ -117,4 +117,21 @@ public class ChatMessageService {
     public List<ChatMessage> list(Long conversationId) {
         return mapper.findByConversationId(conversationId);
     }
+
+    public ChatMessage findInConversation(Long conversationId, Long messageId) {
+        return mapper.findByIdAndConversationId(messageId, conversationId);
+    }
+
+    /**
+     * 在同一事务中截断指定用户消息及其之后的所有历史消息，
+     * 并创建编辑后的新一轮用户消息与待生成 AI 消息。
+     */
+    @Transactional
+    public ChatMessage truncateAndStartExchange(
+            Long conversationId,
+            Long fromMessageId,
+            String newUserContent) {
+        mapper.deleteFromId(conversationId, fromMessageId);
+        return startExchange(conversationId, newUserContent);
+    }
 }

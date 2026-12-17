@@ -14,6 +14,7 @@ import {
   getMessages,
   deleteConversation,
   renameConversation,
+  pinConversation,
 } from "./api/conversation.js";
 
 const conversations = ref([]);
@@ -27,6 +28,10 @@ const webSearchEnabled = ref(false);
 const loading = ref(false);
 const errorMessage = ref("");
 const messagesElement = ref(null);
+const copiedMessageKey = ref(null);
+const editingMessageId = ref(null);
+const editingDraft = ref("");
+let copiedResetTimer = null;
 
 const authenticated = ref(Boolean(getToken()));
 const currentUsername = ref("");
@@ -97,6 +102,41 @@ function getVisibleSources(item) {
     (source) => source?.citation && item.content.includes(source.citation)
   );
   return cited.length > 0 ? cited : list;
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  document.execCommand("copy");
+  document.body.removeChild(textarea);
+}
+
+async function copyMessageContent(item, key) {
+  const text = item?.content ?? "";
+  if (!text) return;
+  try {
+    await copyText(text);
+    copiedMessageKey.value = key;
+    if (copiedResetTimer) {
+      clearTimeout(copiedResetTimer);
+    }
+    copiedResetTimer = setTimeout(() => {
+      if (copiedMessageKey.value === key) {
+        copiedMessageKey.value = null;
+      }
+      copiedResetTimer = null;
+    }, 1500);
+  } catch {
+    errorMessage.value = "复制失败，请手动选中复制";
+  }
 }
 
 async function handleMessageListClick(event) {
@@ -210,6 +250,7 @@ async function loadConversations() {
 
 async function selectConversation(id) {
   activeView.value = "chat";
+  cancelEditMessage();
   if (loading.value) stopGeneration();
   const version = ++selectionVersion;
   activeConversationId.value = id;
@@ -247,6 +288,7 @@ async function selectConversation(id) {
 
 async function newConversation() {
   activeView.value = "chat";
+  cancelEditMessage();
   if (creatingConversation.value) {
     return
   }
@@ -400,6 +442,21 @@ async function editConversation(id) {
   }
 }
 
+async function togglePinConversation(id, pinned) {
+  const currentAuthVersion = authVersion
+  try {
+    await pinConversation(id, pinned)
+    if (currentAuthVersion !== authVersion || !authenticated.value) {
+      return
+    }
+    await loadConversations()
+  } catch (error) {
+    if (currentAuthVersion === authVersion) {
+      errorMessage.value = `${pinned ? '置顶' : '取消置顶'}失败：${error.message}`
+    }
+  }
+}
+
 // SSE 数据可能跨多个网络分块，因此使用缓冲区按空行分割事件。
 function consumeSseBuffer(state, onEvent, flush = false) {
   state.buffer = state.buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -425,64 +482,60 @@ function parseSseEvent(raw, onEvent) {
   if (data.length) onEvent(event, data.join("\n"));
 }
 
-async function send() {
-  const userMessage = question.value.trim()
+function startEditMessage(item) {
+  if (loading.value || item?.id == null) return;
+  editingMessageId.value = item.id;
+  editingDraft.value = item.content ?? "";
+  errorMessage.value = "";
+}
 
-  if (!userMessage || loading.value || !authenticated.value) return
+function cancelEditMessage() {
+  editingMessageId.value = null;
+  editingDraft.value = "";
+}
 
+async function syncMessageIds(conversationId, version) {
+  try {
+    const history = await getMessages(conversationId);
+    if (
+      version !== sendingVersion ||
+      activeConversationId.value !== conversationId ||
+      !authenticated.value
+    ) {
+      return;
+    }
+    const localList = messages.value;
+    if (history.length === localList.length) {
+      for (let i = 0; i < history.length; i++) {
+        if (localList[i].id == null && localList[i].role === history[i].role) {
+          localList[i].id = history[i].id;
+        }
+      }
+    }
+  } catch {
+    // 静默忽略 ID 同步失败，不影响当前显示
+  }
+}
+
+function checkApiKeysBeforeSend() {
   if (llmConfigLoaded.value && !llmConfigs.value.deepseek.configured) {
     errorMessage.value = '请先在右上角「API 设置」中配置您自己的 DeepSeek API Key'
     openLlmSettings('deepseek')
-    return
+    return false
   }
-
   if (llmConfigLoaded.value && ragEnabled.value && !llmConfigs.value.embedding.configured) {
     errorMessage.value = '开启知识库问答前，请先在「API 设置」中配置向量模型 API Key'
     openLlmSettings('embedding')
-    return
+    return false
   }
+  return true
+}
 
-  loading.value = true
-  errorMessage.value = ''
-
-  const version = ++sendingVersion
-  const currentAuthVersion = authVersion
-  // 没有会话时自动创建，避免传递 null conversationId。
-  if (activeConversationId.value == null) {
-    try {
-      const conversation = await createConversation()
-
-      if (
-        version !== sendingVersion ||
-        currentAuthVersion !== authVersion
-      ) return
-
-      await loadConversations()
-
-      if (
-        version !== sendingVersion ||
-        currentAuthVersion !== authVersion
-      ) return
-
-      ++selectionVersion
-      activeConversationId.value = conversation.id
-      messages.value = []
-
-    } catch (error) {
-      if (version === sendingVersion) {
-        errorMessage.value = `创建会话失败：${error.message}`
-        loading.value = false
-      }
-      return
-    }
-  }
-
-  const conversationId = activeConversationId.value;
+async function executeStream({ url, conversationId, userMessage, version }) {
   loadedConversationId = conversationId;
   emptyConversationIds.delete(conversationId);
   const controller = new AbortController();
   abortController = controller;
-  question.value = "";
 
   messages.value.push({
     clientKey: `local-${++messageKeySeed}`,
@@ -510,7 +563,7 @@ async function send() {
   let receivedError = false;
 
   try {
-    const response = await apiFetch("/api/chat/stream", {
+    const response = await apiFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -550,7 +603,7 @@ async function send() {
     }
 
     if (response.status === 404) {
-      throw new Error('会话不存在或无权访问')
+      throw new Error('会话或消息不存在，请刷新后重试')
     }
 
     if (!response.ok || !response.body) {
@@ -608,7 +661,6 @@ async function send() {
         assistant.reasoning += data;
         scrollToBottom();
       } else if (event === "message") {
-        // assistant 是 reactive 对象，每次追加都会触发界面更新
         assistant.content += data;
         scrollToBottom();
       }
@@ -619,7 +671,6 @@ async function send() {
       if (done) break;
       state.buffer += decoder.decode(value, { stream: true });
       consumeSseBuffer(state, onEvent);
-      // 已收到业务完成信号，不继续等待连接物理关闭
       if (receivedDone || receivedError) {
         await reader.cancel()
         break
@@ -643,8 +694,89 @@ async function send() {
     if (version === sendingVersion) {
       loading.value = false;
       abortController = null;
+      syncMessageIds(conversationId, version);
     }
   }
+}
+
+async function send() {
+  const userMessage = question.value.trim()
+
+  if (!userMessage || loading.value || !authenticated.value) return
+  if (!checkApiKeysBeforeSend()) return
+
+  cancelEditMessage()
+  loading.value = true
+  errorMessage.value = ''
+
+  const version = ++sendingVersion
+  const currentAuthVersion = authVersion
+  // 没有会话时自动创建，避免传递 null conversationId。
+  if (activeConversationId.value == null) {
+    try {
+      const conversation = await createConversation()
+
+      if (
+        version !== sendingVersion ||
+        currentAuthVersion !== authVersion
+      ) return
+
+      await loadConversations()
+
+      if (
+        version !== sendingVersion ||
+        currentAuthVersion !== authVersion
+      ) return
+
+      ++selectionVersion
+      activeConversationId.value = conversation.id
+      messages.value = []
+
+    } catch (error) {
+      if (version === sendingVersion) {
+        errorMessage.value = `创建会话失败：${error.message}`
+        loading.value = false
+      }
+      return
+    }
+  }
+
+  const conversationId = activeConversationId.value;
+  question.value = "";
+
+  await executeStream({
+    url: "/api/chat/stream",
+    conversationId,
+    userMessage,
+    version,
+  });
+}
+
+async function submitEditMessage(item, index) {
+  const newMessage = editingDraft.value.trim();
+  if (!newMessage || loading.value || !authenticated.value || item?.id == null) {
+    return;
+  }
+  if (!checkApiKeysBeforeSend()) return;
+
+  const conversationId = activeConversationId.value;
+  if (conversationId == null) return;
+
+  const targetMessageId = item.id;
+  cancelEditMessage();
+  loading.value = true;
+  errorMessage.value = "";
+
+  const version = ++sendingVersion;
+  // 截断该条消息及其之后的全部消息，再以新内容重新发起流式生成
+  messages.value = messages.value.slice(0, index);
+
+  await executeStream({
+    url: `/api/chat/messages/${targetMessageId}/edit`,
+    conversationId,
+    userMessage: newMessage,
+    version,
+  });
 }
 
 async function handleLoginSuccess(user) {
@@ -676,6 +808,7 @@ function handleLogout() {
   ++selectionVersion
 
   stopGeneration()
+  cancelEditMessage()
   clearToken()
 
   authenticated.value = false
@@ -772,6 +905,10 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   stopGeneration();
+  if (copiedResetTimer) {
+    clearTimeout(copiedResetTimer);
+    copiedResetTimer = null;
+  }
   window.removeEventListener("auth-expired", handleAuthExpired);
 });
 </script>
@@ -782,7 +919,7 @@ onBeforeUnmount(() => {
     <div v-else key="app" class="app-layout">
       <ConversationSidebar :conversations="conversations" :active-id="activeConversationId" :active-view="activeView"
         @create="newConversation" @select="selectConversation" @delete="removeConversation" @rename="editConversation"
-        @open-knowledge="activeView = 'knowledge'" />
+        @pin="togglePinConversation" @open-knowledge="activeView = 'knowledge'" />
 
       <main class="chat-main">
         <header class="chat-header">
@@ -841,7 +978,26 @@ onBeforeUnmount(() => {
               :class="item.role === 'user' ? 'user-row' : 'assistant-row'">
               <div class="message-bubble">
                 <div class="role-label">
-                  {{ item.role === "user" ? "你" : "DeepSeek" }}
+                  <span>{{ item.role === "user" ? "你" : "DeepSeek" }}</span>
+                  <div class="msg-actions">
+                    <button
+                      v-if="item.role === 'user' && item.id != null && !loading && editingMessageId !== item.id"
+                      type="button"
+                      class="msg-copy-btn"
+                      @click="startEditMessage(item)"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      v-if="item.content && item.status !== 'STREAMING'"
+                      type="button"
+                      class="msg-copy-btn"
+                      :class="{ copied: copiedMessageKey === (item.id ?? item.clientKey ?? index) }"
+                      @click="copyMessageContent(item, item.id ?? item.clientKey ?? index)"
+                    >
+                      {{ copiedMessageKey === (item.id ?? item.clientKey ?? index) ? "已复制" : "复制" }}
+                    </button>
+                  </div>
                 </div>
                 <div
                   v-if="item.role === 'assistant' && item.status === 'STREAMING' && item.webSearchEnabled && !item.webSources?.length && !item.content && !item.reasoning"
@@ -881,6 +1037,41 @@ onBeforeUnmount(() => {
                   :class="{ 'is-streaming': item.status === 'STREAMING' && item.content }"
                   v-html="item.content ? renderMarkdown(item.content) : '<span class=&quot;shimmer-text&quot;>正在思考…</span>'"
                 />
+                <div
+                  v-else-if="item.role === 'user' && editingMessageId === item.id"
+                  class="edit-box"
+                >
+                  <textarea
+                    v-model="editingDraft"
+                    class="edit-textarea"
+                    rows="3"
+                    placeholder="编辑您的消息…"
+                    @keydown.ctrl.enter.prevent="submitEditMessage(item, index)"
+                    @keydown.esc="cancelEditMessage"
+                  />
+                  <div class="edit-footer">
+                    <span v-if="index < messages.length - 1" class="edit-hint">
+                      保存后将从此处重新生成后续回复
+                    </span>
+                    <div class="edit-actions">
+                      <button
+                        type="button"
+                        class="edit-cancel-btn"
+                        @click="cancelEditMessage"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        class="edit-submit-btn"
+                        :disabled="!editingDraft.trim() || loading"
+                        @click="submitEditMessage(item, index)"
+                      >
+                        保存并发送
+                      </button>
+                    </div>
+                  </div>
+                </div>
                 <div
                   v-else-if="item.role === 'user'"
                   class="message-content"
@@ -1107,10 +1298,139 @@ onBeforeUnmount(() => {
 }
 
 .role-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 7px;
   color: #64748b;
+}
+
+.msg-copy-btn {
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #475569;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.message-bubble:hover .msg-copy-btn,
+.msg-copy-btn:focus-visible,
+.msg-copy-btn.copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .msg-copy-btn {
+    opacity: 0.8;
+    pointer-events: auto;
+  }
+}
+
+.msg-copy-btn:hover {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  background: #ffffff;
+}
+
+.msg-copy-btn.copied {
+  border-color: #86efac;
+  color: #15803d;
+  background: #f0fdf4;
+}
+
+.msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: min(460px, 68vw);
+}
+
+.edit-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #93c5fd;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font: inherit;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.edit-textarea:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.edit-hint {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.edit-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.edit-cancel-btn,
+.edit-submit-btn {
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.edit-cancel-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+}
+
+.edit-cancel-btn:hover {
+  background: #f8fafc;
+}
+
+.edit-submit-btn {
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.edit-submit-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.edit-submit-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .message-content {

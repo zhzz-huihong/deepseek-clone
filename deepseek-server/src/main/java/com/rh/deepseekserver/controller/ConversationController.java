@@ -55,6 +55,22 @@ public class ConversationController {
                 : ResponseEntity.notFound().build();
     }
 
+    public record PinRequest(boolean pinned) {}
+
+    @PatchMapping("/{id}/pin")
+    public ResponseEntity<Void> pin(
+            @PathVariable
+            @Positive(message = "会话 ID 必须大于 0")
+            Long id,
+            @RequestBody PinRequest request) {
+
+        boolean pinned = request != null && request.pinned();
+        boolean updated = service.setPinned(CurrentUser.id(), id, pinned);
+        return updated
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.notFound().build();
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(
             @PathVariable

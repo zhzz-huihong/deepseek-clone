@@ -234,7 +234,8 @@ public class ChatService {
                 searchQuery -> blockingRagPreparation.get(),
                 false,
                 false,
-                false
+                false,
+                null
         )
                 .filter(event -> "message".equals(event.name()))
                 .map(event -> (String) event.data());
@@ -298,37 +299,78 @@ public class ChatService {
                 userId,
                 conversationId,
                 message,
-                searchQuery -> {
-                    var ragPrepared = ragChatOrchestrator.prepare(
-                            userId,
-                            searchQuery,
-                            ragEnabled,
-                            topK
-                    );
-                    var webPrepared = (webSearchEnabled && webSearchService != null)
-                            ? webSearchService.prepare(searchQuery, true, ragEnabled)
-                            : WebSearchService.PreparedWebSearch.disabled();
-
-                    String combinedInstructions = mergeInstructions(
-                            ragPrepared.instructions(),
-                            webPrepared.instructions()
-                    );
-                    String combinedContext = mergeContext(
-                            ragPrepared.context().contextText(),
-                            webPrepared.context().contextText()
-                    );
-
-                    return new RagInput(
-                            combinedInstructions,
-                            combinedContext,
-                            ragPrepared.context().citations(),
-                            webPrepared.context().citations()
-                    );
-                },
+                buildRetrievalPreparation(userId, ragEnabled, topK, webSearchEnabled),
                 thinkingEnabled,
                 ragEnabled,
-                webSearchEnabled
+                webSearchEnabled,
+                null
         );
+    }
+
+    /**
+     * 编辑指定用户消息，截断该条及其之后的历史消息并重新流式生成。
+     */
+    public Flux<ChatStreamEvent> editAndStreamChatEvents(
+            Long userId,
+            Long conversationId,
+            Long messageId,
+            String newMessage,
+            boolean ragEnabled,
+            Integer topK,
+            boolean thinkingEnabled,
+            boolean webSearchEnabled
+    ) {
+        if (messageId == null || messageId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "消息ID不合法");
+        }
+        if (newMessage == null || newMessage.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "消息内容不能为空");
+        }
+        return streamChatEventsWithPreparation(
+                userId,
+                conversationId,
+                newMessage.trim(),
+                buildRetrievalPreparation(userId, ragEnabled, topK, webSearchEnabled),
+                thinkingEnabled,
+                ragEnabled,
+                webSearchEnabled,
+                messageId
+        );
+    }
+
+    private Function<String, RagInput> buildRetrievalPreparation(
+            Long userId,
+            boolean ragEnabled,
+            Integer topK,
+            boolean webSearchEnabled
+    ) {
+        return searchQuery -> {
+            var ragPrepared = ragChatOrchestrator.prepare(
+                    userId,
+                    searchQuery,
+                    ragEnabled,
+                    topK
+            );
+            var webPrepared = (webSearchEnabled && webSearchService != null)
+                    ? webSearchService.prepare(searchQuery, true, ragEnabled)
+                    : WebSearchService.PreparedWebSearch.disabled();
+
+            String combinedInstructions = mergeInstructions(
+                    ragPrepared.instructions(),
+                    webPrepared.instructions()
+            );
+            String combinedContext = mergeContext(
+                    ragPrepared.context().contextText(),
+                    webPrepared.context().contextText()
+            );
+
+            return new RagInput(
+                    combinedInstructions,
+                    combinedContext,
+                    ragPrepared.context().citations(),
+                    webPrepared.context().citations()
+            );
+        };
     }
 
     private String mergeInstructions(String ragInstructions, String webInstructions) {
@@ -363,7 +405,8 @@ public class ChatService {
             Function<String, RagInput> blockingRagPreparation,
             boolean thinkingEnabled,
             boolean ragEnabled,
-            boolean webSearchEnabled
+            boolean webSearchEnabled,
+            Long editFromMessageId
     ) {
         // 注意：这里的 userId 必须来自已验证的 JWT 身份
         if (userId == null) {
@@ -381,6 +424,23 @@ public class ChatService {
                     HttpStatus.NOT_FOUND,
                     "会话不存在"
             );
+        }
+
+        // 编辑模式：校验目标消息属于该会话且为用户消息
+        if (editFromMessageId != null) {
+            ChatMessage target = messageService.findInConversation(conversationId, editFromMessageId);
+            if (target == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "要编辑的消息不存在"
+                );
+            }
+            if (!"user".equalsIgnoreCase(target.getRole())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "仅支持编辑用户消息"
+                );
+            }
         }
 
         // 校验用户是否已配置自己的 API Key（未配置则返回 HTTP 428）
@@ -409,7 +469,8 @@ public class ChatService {
                         blockingRagPreparation,
                         thinkingEnabled,
                         needsRetrieval,
-                        userApiKey
+                        userApiKey,
+                        editFromMessageId
                 )
         ).doFinally(signal -> {
             streamGuard.release(conversationId);
@@ -426,7 +487,8 @@ public class ChatService {
             Function<String, RagInput> blockingRagPreparation,
             boolean thinkingEnabled,
             boolean needsRetrieval,
-            String userApiKey
+            String userApiKey,
+            Long editFromMessageId
     ) {
         // 每个订阅独立维护缓冲区与最终状态
         StringBuilder buffer = new StringBuilder();
@@ -439,15 +501,26 @@ public class ChatService {
         AtomicReference<List<WebSearchCitation>> webCitationsRef =
                 new AtomicReference<>(List.of());
 
-        // 1. MyBatis 是阻塞式调用：查询历史，并在同一事务中创建本轮消息。
+        // 1. MyBatis 是阻塞式调用：查询历史，并在同一事务中创建本轮消息（编辑模式会先截断目标及后续消息）。
         Mono<ChatSession> session = Mono.fromCallable(() -> {
-                    List<ChatMessage> history =
-                            messageService.list(conversationId);
-                    ChatMessage assistant =
-                            messageService.startExchange(
-                                    conversationId,
-                                    message
-                            );
+                    List<ChatMessage> history;
+                    ChatMessage assistant;
+                    if (editFromMessageId != null) {
+                        history = messageService.list(conversationId).stream()
+                                .filter(m -> m.getId() != null && m.getId() < editFromMessageId)
+                                .toList();
+                        assistant = messageService.truncateAndStartExchange(
+                                conversationId,
+                                editFromMessageId,
+                                message
+                        );
+                    } else {
+                        history = messageService.list(conversationId);
+                        assistant = messageService.startExchange(
+                                conversationId,
+                                message
+                        );
+                    }
                     assistantMessageId.set(assistant.getId());
                     String autoTitle = history.isEmpty()
                             ? conversationService.autoRenameIfDefault(

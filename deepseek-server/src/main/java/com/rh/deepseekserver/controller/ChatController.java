@@ -5,13 +5,16 @@ import com.rh.deepseekserver.dto.ChatStreamEvent;
 import com.rh.deepseekserver.security.CurrentUser;
 import com.rh.deepseekserver.service.ChatService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 
 @RestController
 @RequestMapping("/api/chat")
+@Validated
 public class ChatController {
 
     private final ChatService chatService;
@@ -19,6 +22,7 @@ public class ChatController {
     public ChatController(ChatService chatService) {
         this.chatService = chatService;
     }
+
     @PostMapping(
             value = "/stream",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE
@@ -38,6 +42,32 @@ public class ChatController {
                 request.useWebSearch()
         );
 
+        return wrapSseStream(content);
+    }
+
+    @PostMapping(
+            value = "/messages/{messageId}/edit",
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE
+    )
+    public Flux<ServerSentEvent<Object>> editMessageAndStream(
+            @PathVariable @Positive Long messageId,
+            @Valid @RequestBody ChatRequest request) {
+
+        Flux<ChatStreamEvent> content = chatService.editAndStreamChatEvents(
+                CurrentUser.id(),
+                request.conversationId(),
+                messageId,
+                request.message().trim(),
+                request.useRag(),
+                request.topK(),
+                request.useThinking(),
+                request.useWebSearch()
+        );
+
+        return wrapSseStream(content);
+    }
+
+    private Flux<ServerSentEvent<Object>> wrapSseStream(Flux<ChatStreamEvent> content) {
         return content
                 .map(item -> event(item.name(), item.data()))
                 .concatWithValues(event("done", "{}"))

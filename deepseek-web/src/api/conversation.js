@@ -44,3 +44,11 @@ export function deleteConversation(id) {
     method: 'DELETE'
   });
 }
+
+export function pinConversation(id, pinned) {
+  return request(`/conversations/${id}/pin`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pinned })
+  });
+}

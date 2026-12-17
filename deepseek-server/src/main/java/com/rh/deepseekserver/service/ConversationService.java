@@ -39,6 +39,11 @@ public class ConversationService {
     }
 
     @Transactional
+    public boolean setPinned(Long userId, Long conversationId, boolean pinned) {
+        return mapper.updatePinOwned(conversationId, userId, pinned) > 0;
+    }
+
+    @Transactional
     public String autoRenameIfDefault(Long userId, Long conversationId, String message) {
         String generated = generateTitle(message);
         if (generated == null) {

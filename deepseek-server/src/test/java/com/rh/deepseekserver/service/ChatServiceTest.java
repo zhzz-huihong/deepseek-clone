@@ -468,4 +468,62 @@ class ChatServiceTest {
         assertEquals(HttpStatus.PRECONDITION_REQUIRED, ex.getStatusCode());
         verify(streamGuard, never()).tryAcquire(10L);
     }
+
+    @Test
+    void shouldTruncateAndRegenerateWhenEditingUserMessage() {
+        ChatMessage priorUser = new ChatMessage();
+        priorUser.setId(50L);
+        priorUser.setRole("user");
+        priorUser.setContent("第一轮问题");
+
+        ChatMessage targetUser = new ChatMessage();
+        targetUser.setId(52L);
+        targetUser.setRole("user");
+        targetUser.setContent("旧的第二轮问题");
+
+        ChatMessage newAssistant = new ChatMessage();
+        newAssistant.setId(100L);
+
+        when(messageService.findInConversation(10L, 52L)).thenReturn(targetUser);
+        when(messageService.list(10L)).thenReturn(List.of(priorUser, targetUser));
+        when(messageService.truncateAndStartExchange(10L, 52L, "修改后的问题"))
+                .thenReturn(newAssistant);
+        when(ragChatOrchestrator.prepare(1L, "修改后的问题", false, 5))
+                .thenReturn(new RagChatOrchestrator.RagPreparedChat(false, null, RagContext.empty()));
+
+        List<Map<String, String>> modelMessages = List.of(
+                Map.of("role", "user", "content", "修改后的问题")
+        );
+        when(contextBuilder.build(anyList(), eq("修改后的问题"), anyInt(), isNull(), anyString()))
+                .thenReturn(modelMessages);
+        when(deepSeekClient.streamChat(modelMessages))
+                .thenReturn(Flux.just("新回答"));
+
+        var events = chatService.editAndStreamChatEvents(
+                        1L, 10L, 52L, "修改后的问题", false, 5, false, false
+                )
+                .collectList()
+                .block();
+
+        assertEquals(1, events.size());
+        assertEquals("新回答", events.get(0).data());
+        verify(messageService).truncateAndStartExchange(10L, 52L, "修改后的问题");
+        verify(messageService).update(100L, "新回答", "COMPLETED");
+    }
+
+    @Test
+    void shouldRejectEditingAssistantMessage() {
+        ChatMessage assistantMsg = new ChatMessage();
+        assistantMsg.setId(53L);
+        assistantMsg.setRole("assistant");
+        when(messageService.findInConversation(10L, 53L)).thenReturn(assistantMsg);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> chatService.editAndStreamChatEvents(1L, 10L, 53L, "改一下", false, 5, false, false)
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(streamGuard, never()).tryAcquire(10L);
+    }
 }

@@ -20,6 +20,7 @@ public interface ConversationMapper {
 
     @Select("""
     SELECT id, user_id AS userId, title, model,
+           pinned, pinned_at AS pinnedAt,
            created_at AS createdAt,
            updated_at AS updatedAt
     FROM conversation
@@ -32,11 +33,12 @@ public interface ConversationMapper {
 
     @Select("""
     SELECT id, user_id AS userId, title, model,
+           pinned, pinned_at AS pinnedAt,
            created_at AS createdAt,
            updated_at AS updatedAt
     FROM conversation
     WHERE user_id = #{userId}
-    ORDER BY updated_at DESC
+    ORDER BY pinned DESC, pinned_at DESC, updated_at DESC
     """)
     List<Conversation> listOwned(@Param("userId") Long userId);
 
@@ -61,6 +63,19 @@ public interface ConversationMapper {
             @Param("userId") Long userId,
             @Param("defaultTitle") String defaultTitle,
             @Param("title") String title
+    );
+
+    @Update("""
+    UPDATE conversation
+    SET pinned = #{pinned},
+        pinned_at = CASE WHEN #{pinned} THEN CURRENT_TIMESTAMP(3) ELSE NULL END,
+        updated_at = updated_at
+    WHERE id = #{id} AND user_id = #{userId}
+    """)
+    int updatePinOwned(
+            @Param("id") Long id,
+            @Param("userId") Long userId,
+            @Param("pinned") boolean pinned
     );
 
     @Delete("""

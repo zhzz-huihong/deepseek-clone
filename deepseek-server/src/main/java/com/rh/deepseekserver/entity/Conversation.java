@@ -8,6 +8,8 @@ public class Conversation {
     private Long userId;
     private String title;
     private String model;
+    private Boolean pinned;
+    private LocalDateTime pinnedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -44,6 +46,22 @@ public class Conversation {
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    public Boolean getPinned() {
+        return pinned;
+    }
+
+    public void setPinned(Boolean pinned) {
+        this.pinned = pinned;
+    }
+
+    public LocalDateTime getPinnedAt() {
+        return pinnedAt;
+    }
+
+    public void setPinnedAt(LocalDateTime pinnedAt) {
+        this.pinnedAt = pinnedAt;
     }
 
     public LocalDateTime getCreatedAt() {

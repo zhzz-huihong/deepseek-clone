@@ -76,4 +76,28 @@ public interface ChatMessageMapper {
             @Param("webSourcesJson") String webSourcesJson,
             @Param("status") String status
     );
+
+    @Select("""
+        SELECT id, conversation_id, role, content, reasoning_content,
+               sources_json, web_sources_json,
+               status, prompt_tokens, completion_tokens,
+               created_at
+        FROM chat_message
+        WHERE id = #{id}
+          AND conversation_id = #{conversationId}
+        """)
+    ChatMessage findByIdAndConversationId(
+            @Param("id") Long id,
+            @Param("conversationId") Long conversationId
+    );
+
+    @Delete("""
+        DELETE FROM chat_message
+        WHERE conversation_id = #{conversationId}
+          AND id >= #{fromMessageId}
+        """)
+    int deleteFromId(
+            @Param("conversationId") Long conversationId,
+            @Param("fromMessageId") Long fromMessageId
+    );
 }

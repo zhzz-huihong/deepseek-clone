@@ -4,7 +4,7 @@ defineProps({
   activeId: { type: Number, default: null },
   activeView: { type: String, default: 'chat' }
 })
-const emit = defineEmits(['create', 'select', 'delete', 'rename', 'open-knowledge'])
+const emit = defineEmits(['create', 'select', 'delete', 'rename', 'pin', 'open-knowledge'])
 </script>
 
 <template>
@@ -25,10 +25,19 @@ const emit = defineEmits(['create', 'select', 'delete', 'rename', 'open-knowledg
         v-for="item in conversations"
         :key="item.id"
         class="conversation"
-        :class="{ active: item.id === activeId }"
+        :class="{ active: item.id === activeId, pinned: Boolean(item.pinned) }"
       >
         <button class="conversation-title" :title="item.title" @click="emit('select', item.id)">
+          <span v-if="item.pinned" class="pin-badge" title="已置顶">置顶</span>
           <span :key="item.title" class="title-text">{{ item.title }}</span>
+        </button>
+        <button
+          class="icon-button pin-button"
+          :class="{ pinned: Boolean(item.pinned) }"
+          :title="item.pinned ? '取消置顶' : '置顶对话'"
+          @click="emit('pin', item.id, !item.pinned)"
+        >
+          {{ item.pinned ? '★' : '☆' }}
         </button>
         <button class="icon-button" title="重命名" @click="emit('rename', item.id)">✎</button>
         <button class="icon-button delete-button" title="删除" @click="emit('delete', item.id)">×</button>
@@ -55,11 +64,13 @@ const emit = defineEmits(['create', 'select', 'delete', 'rename', 'open-knowledg
 .conversation:hover { background: #e8edf4; }
 .conversation.active { background: #dbeafe; }
 .conversation.active::before { transform: scaleY(1); opacity: 1; }
-.conversation-title { flex: 1; min-width: 0; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 0; background: transparent; padding: 11px 8px 11px 12px; cursor: pointer; color: #334155; font-size: 14px; transition: color 0.16s ease; }
+.conversation-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 0; background: transparent; padding: 11px 6px 11px 12px; cursor: pointer; color: #334155; font-size: 14px; transition: color 0.16s ease; }
 .conversation.active .conversation-title { color: #1e3a8a; font-weight: 500; }
-.title-text { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; animation: title-fade 0.2s ease-out; }
-.icon-button { border: 0; background: transparent; color: #64748b; padding: 6px; cursor: pointer; opacity: 0.72; transition: color 0.15s ease, opacity 0.15s ease, transform 0.12s ease; }
-.conversation:hover .icon-button, .conversation.active .icon-button { opacity: 1; }
+.pin-badge { flex-shrink: 0; padding: 1px 5px; border-radius: 4px; background: #eff6ff; color: #2563eb; font-size: 10px; font-weight: 600; line-height: 1.4; }
+.title-text { display: inline-block; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; animation: title-fade 0.2s ease-out; }
+.icon-button { border: 0; background: transparent; color: #64748b; padding: 5px; cursor: pointer; opacity: 0; transition: color 0.15s ease, opacity 0.15s ease, transform 0.12s ease; }
+.conversation:hover .icon-button, .conversation.active .icon-button, .icon-button.pinned { opacity: 1; }
+.pin-button.pinned { color: #2563eb; }
 .icon-button:hover { color: #1d4ed8; }
 .icon-button:active { transform: scale(0.9); }
 .delete-button:hover { color: #dc2626; }
