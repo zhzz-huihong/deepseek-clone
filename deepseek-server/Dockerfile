@@ -1,5 +1,7 @@
 # ---- Stage 1: Build Spring Boot Fat JAR ----
 ARG MAVEN_BASE_IMAGE=crpi-6982dtmmaybt2sft.cn-shanghai.personal.cr.aliyuncs.com/renh/maven-jdk17:3.9
+ARG JRE_BASE_IMAGE=crpi-6982dtmmaybt2sft.cn-shanghai.personal.cr.aliyuncs.com/renh/eclipse-temurin:17-jre-jammy
+
 FROM ${MAVEN_BASE_IMAGE} AS builder
 WORKDIR /build
 
@@ -11,7 +13,7 @@ COPY src ./src
 RUN mvn -B -q -s settings.docker.xml -DskipTests clean package
 
 # ---- Stage 2: Runtime JRE 17 ----
-FROM eclipse-temurin:17-jre-jammy
+FROM ${JRE_BASE_IMAGE}
 WORKDIR /app
 
 # 确保时区与字体基础支持（滑动验证码 Java2D 绘图）

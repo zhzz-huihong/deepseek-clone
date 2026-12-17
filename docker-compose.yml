@@ -2,7 +2,7 @@ name: deepseek-clone
 
 services:
   mysql:
-    image: mysql:8.0
+    image: ${MYSQL_IMAGE:-crpi-6982dtmmaybt2sft.cn-shanghai.personal.cr.aliyuncs.com/renh/mysql:8.0}
     container_name: deepseek-mysql
     restart: unless-stopped
     environment:
@@ -26,7 +26,7 @@ services:
       - deepseek-net
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: ${QDRANT_IMAGE:-crpi-6982dtmmaybt2sft.cn-shanghai.personal.cr.aliyuncs.com/renh/qdrant:latest}
     container_name: deepseek-qdrant-prod
     restart: unless-stopped
     environment:
