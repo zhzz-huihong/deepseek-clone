@@ -1,0 +1,17 @@
+# Environment secrets
+.env
+.env.local
+.env.*.local
+
+# Build & dependencies
+deepseek-server/target/
+deepseek-server/uploads/
+deepseek-web/node_modules/
+deepseek-web/dist/
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

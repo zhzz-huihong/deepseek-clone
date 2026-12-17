@@ -6,7 +6,7 @@ spring:
     name: deepseek-server
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/deepseek_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    url: ${DB_URL:jdbc:mysql://localhost:3306/deepseek_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
     username: ${DB_USERNAME:deepseek}
     password: ${DB_PASSWORD:deepseek}  # $env:DB_PASSWORD="deepseek"  只对当前会话的power shell有效
   servlet:
@@ -49,11 +49,11 @@ app:
       captcha-threshold: 2
       max-failures: 5
       lock-minutes: 15
-      trust-proxy-headers: false
+      trust-proxy-headers: ${APP_TRUST_PROXY_HEADERS:false}
   crypto:
     secret: ${APP_CRYPTO_SECRET:deepseek-clone-local-aes-master-secret-change-in-prod}
   knowledge:
-    storage-path: ./uploads/knowledge
+    storage-path: ${KNOWLEDGE_STORAGE_PATH:./uploads/knowledge}
     delete:
       batch-size: 10
       lease-seconds: 300
@@ -67,7 +67,7 @@ app:
     batch-size: 20
     timeout-seconds: 60
   qdrant:
-    base-url: http://localhost:16333
+    base-url: ${QDRANT_BASE_URL:http://localhost:16333}
     collection: knowledge_chunks
     dimensions: 1024  #与 app.embedding.dimensions 保持一致
     timeout-seconds: 60

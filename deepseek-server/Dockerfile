@@ -1,0 +1,27 @@
+# ---- Stage 1: Build Spring Boot Fat JAR ----
+FROM maven:3.9-eclipse-temurin-17 AS builder
+WORKDIR /build
+
+# 先仅复制 pom.xml 充分利用 Docker 依赖层缓存
+COPY pom.xml ./
+RUN mvn -B -q dependency:go-offline
+
+COPY src ./src
+RUN mvn -B -q -DskipTests clean package
+
+# ---- Stage 2: Runtime JRE 17 ----
+FROM eclipse-temurin:17-jre-jammy
+WORKDIR /app
+
+# 确保时区与字体基础支持（滑动验证码 Java2D 绘图）
+ENV TZ=Asia/Shanghai
+ENV JAVA_OPTS="-Xms384m -Xmx768m -XX:MaxMetaspaceSize=256m -Djava.awt.headless=true"
+
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
+    && mkdir -p /app/uploads/knowledge
+
+COPY --from=builder /build/target/*-SNAPSHOT.jar /app/app.jar
+
+EXPOSE 10080
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

@@ -1,0 +1,90 @@
+name: deepseek-clone
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: deepseek-mysql
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中配置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: deepseek_db
+      MYSQL_USER: ${DB_USERNAME:-deepseek}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请在 .env 中配置 DB_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./deploy/mysql/my.cnf:/etc/mysql/conf.d/custom.cnf:ro
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+    mem_limit: 700m
+    networks:
+      - deepseek-net
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: deepseek-qdrant-prod
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - qdrant_data:/qdrant/storage
+    mem_limit: 600m
+    networks:
+      - deepseek-net
+
+  backend:
+    build:
+      context: ./deepseek-server
+      dockerfile: Dockerfile
+    container_name: deepseek-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_OPTS: ${JAVA_OPTS:--Xms384m -Xmx768m -XX:MaxMetaspaceSize=256m -Djava.awt.headless=true}
+      DB_URL: jdbc:mysql://mysql:3306/deepseek_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      DB_USERNAME: ${DB_USERNAME:-deepseek}
+      DB_PASSWORD: ${DB_PASSWORD:?请在 .env 中配置 DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 中配置 JWT_SECRET}
+      APP_CRYPTO_SECRET: ${APP_CRYPTO_SECRET:?请在 .env 中配置 APP_CRYPTO_SECRET}
+      APP_TRUST_PROXY_HEADERS: ${APP_TRUST_PROXY_HEADERS:-true}
+      QDRANT_BASE_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      KNOWLEDGE_STORAGE_PATH: /app/uploads/knowledge
+    volumes:
+      - knowledge_uploads:/app/uploads/knowledge
+    mem_limit: 1200m
+    networks:
+      - deepseek-net
+
+  web:
+    build:
+      context: ./deepseek-web
+      dockerfile: Dockerfile
+    container_name: deepseek-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-80}:80"
+    mem_limit: 128m
+    networks:
+      - deepseek-net
+
+volumes:
+  mysql_data:
+  qdrant_data:
+  knowledge_uploads:
+
+networks:
+  deepseek-net:
+    driver: bridge
