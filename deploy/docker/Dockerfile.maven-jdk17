@@ -1,0 +1,15 @@
+# 轻量级自建 Maven 3.9 + JDK 17 构建基础镜像（~200MB，内置阿里云 Maven 源）
+FROM eclipse-temurin:17-jdk-alpine
+
+ARG MAVEN_VERSION=3.9.16
+
+RUN apk add --no-cache curl tar \
+    && (curl -fsSL https://mirrors.aliyun.com/apache/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz \
+        || curl -fsSL https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz) \
+       | tar -xz -C /opt \
+    && ln -s /opt/apache-maven-${MAVEN_VERSION}/bin/mvn /usr/local/bin/mvn \
+    && mkdir -p /root/.m2
+
+COPY deepseek-server/settings.docker.xml /root/.m2/settings.xml
+
+CMD ["mvn", "-version"]
