@@ -1025,9 +1025,10 @@ onBeforeUnmount(() => {
                   </button>
                   <div class="collapse-grid" :class="{ expanded: item.reasoningExpanded }">
                     <div class="collapse-inner">
-                      <div class="reasoning-content">
-                        {{ item.reasoning || "正在思考…" }}
-                      </div>
+                      <div
+                        class="reasoning-content markdown-body"
+                        v-html="item.reasoning ? renderMarkdown(item.reasoning) : '正在思考…'"
+                      />
                     </div>
                   </div>
                 </div>
@@ -1074,10 +1075,9 @@ onBeforeUnmount(() => {
                 </div>
                 <div
                   v-else-if="item.role === 'user'"
-                  class="message-content"
-                >
-                  {{ item.content }}
-                </div>
+                  class="markdown-body user-markdown"
+                  v-html="renderMarkdown(item.content)"
+                />
                 <div v-if="item.webSources?.length" class="message-sources">
                   <button
                     type="button"
@@ -1664,8 +1664,16 @@ onBeforeUnmount(() => {
   color: #64748b;
   font-size: 13px;
   line-height: 1.6;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.user-markdown :deep(code:not(.hljs)) {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.user-markdown :deep(blockquote) {
+  border-left-color: #93c5fd;
+  background: rgba(255, 255, 255, 0.45);
 }
 
 .search-status {
