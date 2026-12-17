@@ -1,5 +1,6 @@
 # ---- Stage 1: Build Spring Boot Fat JAR ----
-FROM maven:3.9-eclipse-temurin-17 AS builder
+ARG MAVEN_BASE_IMAGE=crpi-6982dtmmaybt2sft.cn-shanghai.personal.cr.aliyuncs.com/renh/maven-jdk17:3.9
+FROM ${MAVEN_BASE_IMAGE} AS builder
 WORKDIR /build
 
 # 先仅复制 pom.xml 与阿里云镜像配置，充分利用 Docker 依赖层缓存
