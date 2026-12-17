@@ -66,6 +66,63 @@ class RagRetrievalServiceTest {
         );
     }
 
+    @Test
+    void shouldOrderSameDocumentChunksByChunkIndexAscending() {
+        KnowledgeVectorService vectorService = mock(KnowledgeVectorService.class);
+        RagProperties properties = new RagProperties(true, 5, 10, 500, 0.3);
+        RagRetrievalService service = new RagRetrievalService(
+                vectorService,
+                properties,
+                new TokenEstimator()
+        );
+
+        when(vectorService.search(1L, "功能模块", 15))
+                .thenReturn(List.of(
+                        result(2L, 22L, 2, 0.92, "片段二内容"),
+                        result(2L, 20L, 0, 0.85, "片段零内容"),
+                        result(2L, 21L, 1, 0.80, "片段一内容")
+                ));
+
+        RagContext context = service.retrieve(1L, "功能模块", 5);
+
+        assertEquals(3, context.sources().size());
+        assertEquals(0, context.sources().get(0).chunkIndex());
+        assertEquals(1, context.sources().get(1).chunkIndex());
+        assertEquals(2, context.sources().get(2).chunkIndex());
+        assertTrue(context.contextText().indexOf("片段零内容") < context.contextText().indexOf("片段一内容"));
+        assertTrue(context.contextText().indexOf("片段一内容") < context.contextText().indexOf("片段二内容"));
+    }
+
+    @Test
+    void shouldFuseVectorAndKeywordResultsWithRrf() {
+        KnowledgeVectorService vectorService = mock(KnowledgeVectorService.class);
+        KeywordSearchService keywordService = mock(KeywordSearchService.class);
+        RagProperties properties = new RagProperties(true, 2, 10, 500, 0.3, true, true);
+        RagRetrievalService service = new RagRetrievalService(
+                vectorService,
+                properties,
+                new TokenEstimator(),
+                keywordService
+        );
+
+        when(vectorService.search(1L, "GF-2 接入规范", 6))
+                .thenReturn(List.of(
+                        result(10L, 101L, 0, 0.85, "向量第一段"),
+                        result(11L, 102L, 0, 0.80, "向量和关键词双命中段")
+                ));
+        when(keywordService.search(1L, "GF-2 接入规范", 6))
+                .thenReturn(List.of(
+                        result(11L, 102L, 0, 9.5, "向量和关键词双命中段"),
+                        result(12L, 103L, 0, 6.0, "纯关键词精确命中段")
+                ));
+
+        RagContext context = service.retrieve(1L, "GF-2 接入规范", 2);
+
+        assertEquals(2, context.sources().size());
+        // 双命中片段 102L 的 RRF 得分最高，排在首位
+        assertEquals(102L, context.sources().get(0).chunkId());
+    }
+
     private KnowledgeVectorService.SearchResult result(
             Long documentId,
             Long chunkId,

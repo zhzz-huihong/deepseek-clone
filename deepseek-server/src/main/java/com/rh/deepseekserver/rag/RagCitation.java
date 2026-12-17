@@ -8,15 +8,27 @@ public record RagCitation(
         Long chunkId,
         Integer chunkIndex,
         double score,
-        String citation
+        String citation,
+        String filename
 ) {
+    public RagCitation(
+            Long documentId,
+            Long chunkId,
+            Integer chunkIndex,
+            double score,
+            String citation
+    ) {
+        this(documentId, chunkId, chunkIndex, score, citation, null);
+    }
+
     public static RagCitation from(RagSource source) {
         return new RagCitation(
                 source.documentId(),
                 source.chunkId(),
                 source.chunkIndex(),
                 source.score(),
-                source.citation()
+                source.citation(),
+                source.filename()
         );
     }
 }

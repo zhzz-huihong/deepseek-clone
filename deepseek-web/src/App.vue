@@ -5,6 +5,7 @@ import { renderMarkdown } from "./utils/markdown.js";
 import ConversationSidebar from "./components/ConversationSidebar.vue";
 import AuthView from "./components/AuthView.vue";
 import LlmSettingsModal from "./components/LlmSettingsModal.vue";
+import KnowledgeBaseView from "./components/KnowledgeBaseView.vue";
 import { getToken, clearToken, apiFetch } from "./api/http";
 import { getAllLlmConfigs } from "./api/settings.js";
 import {
@@ -30,6 +31,7 @@ const messagesElement = ref(null);
 const authenticated = ref(Boolean(getToken()));
 const currentUsername = ref("");
 const creatingConversation = ref(false);
+const activeView = ref("chat"); // 'chat' | 'knowledge'
 const llmSettingsOpen = ref(false);
 const llmSettingsTab = ref("deepseek");
 const llmConfigLoaded = ref(false);
@@ -74,6 +76,27 @@ function scrollToBottom() {
       messagesElement.value.scrollTop = messagesElement.value.scrollHeight;
     }
   });
+}
+
+function parseJsonArray(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getVisibleSources(item) {
+  const list = item?.sources;
+  if (!Array.isArray(list) || list.length === 0) return [];
+  if (item.status === "STREAMING" || !item.content) return list;
+  const cited = list.filter(
+    (source) => source?.citation && item.content.includes(source.citation)
+  );
+  return cited.length > 0 ? cited : list;
 }
 
 async function handleMessageListClick(event) {
@@ -186,6 +209,7 @@ async function loadConversations() {
 }
 
 async function selectConversation(id) {
+  activeView.value = "chat";
   if (loading.value) stopGeneration();
   const version = ++selectionVersion;
   activeConversationId.value = id;
@@ -203,6 +227,9 @@ async function selectConversation(id) {
       content: item.content ?? "",
       reasoning: item.reasoningContent ?? "",
       reasoningExpanded: false,
+      sources: parseJsonArray(item.sourcesJson ?? item.sources),
+      webSources: parseJsonArray(item.webSourcesJson ?? item.webSources),
+      webSourcesExpanded: false,
       status: item.status,
     }));
     loadedConversationId = id;
@@ -219,6 +246,7 @@ async function selectConversation(id) {
 }
 
 async function newConversation() {
+  activeView.value = "chat";
   if (creatingConversation.value) {
     return
   }
@@ -652,6 +680,7 @@ function handleLogout() {
 
   authenticated.value = false
   currentUsername.value = ''
+  activeView.value = 'chat'
   llmSettingsOpen.value = false
   llmSettingsTab.value = 'deepseek'
   llmConfigLoaded.value = false
@@ -751,17 +780,29 @@ onBeforeUnmount(() => {
   <Transition name="view-fade" mode="out-in">
     <AuthView v-if="!authenticated" key="auth" @login-success="handleLoginSuccess" />
     <div v-else key="app" class="app-layout">
-      <ConversationSidebar :conversations="conversations" :active-id="activeConversationId" @create="newConversation"
-        @select="selectConversation" @delete="removeConversation" @rename="editConversation" />
+      <ConversationSidebar :conversations="conversations" :active-id="activeConversationId" :active-view="activeView"
+        @create="newConversation" @select="selectConversation" @delete="removeConversation" @rename="editConversation"
+        @open-knowledge="activeView = 'knowledge'" />
 
       <main class="chat-main">
         <header class="chat-header">
           <h2>DeepSeek Clone</h2>
-          <span :key="activeConversationTitle" class="subtitle">{{ activeConversationTitle }}</span>
+          <span :key="activeView === 'knowledge' ? 'knowledge' : activeConversationTitle" class="subtitle">
+            {{ activeView === "knowledge" ? "知识库管理" : activeConversationTitle }}
+          </span>
           <div class="header-actions">
             <span v-if="currentUsername" class="username">
               {{ currentUsername }}
             </span>
+
+            <button
+              type="button"
+              class="nav-button"
+              :class="{ active: activeView === 'knowledge' }"
+              @click="activeView = activeView === 'knowledge' ? 'chat' : 'knowledge'"
+            >
+              {{ activeView === "knowledge" ? "返回对话" : "知识库" }}
+            </button>
 
             <button
               type="button"
@@ -779,6 +820,15 @@ onBeforeUnmount(() => {
             <button class="logout-button" @click="handleLogout">退出登录</button>
           </div>
         </header>
+
+        <KnowledgeBaseView
+          v-if="activeView === 'knowledge'"
+          :embedding-configured="llmConfigs.embedding.configured"
+          @open-embedding-settings="openLlmSettings('embedding')"
+          @back-to-chat="activeView = 'chat'"
+        />
+
+        <template v-else>
 
         <div ref="messagesElement" class="message-list" @click="handleMessageListClick">
           <Transition name="soft-fade">
@@ -866,9 +916,9 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </div>
-                <div v-if="item.sources?.length" class="message-sources">
+                <div v-if="getVisibleSources(item).length" class="message-sources">
                   <div class="sources-title">引用来源</div>
-                  <div v-for="source in item.sources" :key="`${source.documentId}-${source.chunkId}`" class="source-item">
+                  <div v-for="source in getVisibleSources(item)" :key="`${source.documentId}-${source.chunkId}`" class="source-item">
                     <span>{{ source.citation }}</span>
                     <span>{{ source.filename || `文档 ${source.documentId}` }}</span>
                     <span v-if="source.chunkIndex != null">片段 {{ source.chunkIndex }}</span>
@@ -947,6 +997,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+        </template>
       </main>
 
       <LlmSettingsModal
@@ -1576,12 +1627,14 @@ onBeforeUnmount(() => {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .username {
   color: #64748b;
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .logout-button {
@@ -1591,11 +1644,36 @@ onBeforeUnmount(() => {
   background: #fff;
   color: #475569;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .logout-button:hover {
   background: #f8fafc;
   color: #dc2626;
+}
+
+.nav-button {
+  padding: 8px 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nav-button:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.nav-button.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 500;
 }
 
 .settings-button {

@@ -22,6 +22,7 @@ public interface ChatMessageMapper {
 
     @Select("""
         SELECT id, conversation_id, role, content, reasoning_content,
+               sources_json, web_sources_json,
                status, prompt_tokens, completion_tokens,
                created_at
         FROM chat_message
@@ -55,6 +56,24 @@ public interface ChatMessageMapper {
             @Param("id") Long id,
             @Param("content") String content,
             @Param("reasoningContent") String reasoningContent,
+            @Param("status") String status
+    );
+
+    @Update("""
+        UPDATE chat_message
+        SET content = #{content},
+            reasoning_content = #{reasoningContent},
+            sources_json = #{sourcesJson},
+            web_sources_json = #{webSourcesJson},
+            status = #{status}
+        WHERE id = #{id}
+        """)
+    int updateFull(
+            @Param("id") Long id,
+            @Param("content") String content,
+            @Param("reasoningContent") String reasoningContent,
+            @Param("sourcesJson") String sourcesJson,
+            @Param("webSourcesJson") String webSourcesJson,
             @Param("status") String status
     );
 }

@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 删除和写入不是原子操作,后续生产化可以使用版本化索引、任务状态及重试机制
@@ -49,8 +51,19 @@ public class KnowledgeVectorService {
             Long chunkId,
             Integer chunkIndex,
             double score,
-            String content
-    ) {}
+            String content,
+            String filename
+    ) {
+        public SearchResult(
+                Long documentId,
+                Long chunkId,
+                Integer chunkIndex,
+                double score,
+                String content
+        ) {
+            this(documentId, chunkId, chunkIndex, score, content, null);
+        }
+    }
 
     /**
      * 将文档的所有 Chunk 写入 Qdrant。
@@ -62,7 +75,8 @@ public class KnowledgeVectorService {
         var document = documentService.get(
                 userId, documentId);
 
-        if (!"READY".equals(document.getStatus())) {
+        if (!"READY".equals(document.getStatus())
+                && !"INDEXED".equals(document.getStatus())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "文档尚未完成解析");
@@ -131,6 +145,7 @@ public class KnowledgeVectorService {
 
         List<SearchResult> results =
                 new ArrayList<>();
+        Map<Long, String> filenameCache = new HashMap<>();
 
         for (VectorSearchResult hit : hits) {
 
@@ -149,16 +164,31 @@ public class KnowledgeVectorService {
                 continue;
             }
 
+            String filename = filenameCache.computeIfAbsent(
+                    chunk.getDocumentId(),
+                    docId -> resolveFilename(userId, docId)
+            );
+
             results.add(new SearchResult(
                     chunk.getDocumentId(),
                     chunk.getId(),
                     chunk.getChunkIndex(),
                     hit.score(),
-                    chunk.getContent()
+                    chunk.getContent(),
+                    filename
             ));
         }
 
         return results;
+    }
+
+    private String resolveFilename(Long userId, Long documentId) {
+        try {
+            var doc = documentService.get(userId, documentId);
+            return doc != null ? doc.getFilename() : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     /**

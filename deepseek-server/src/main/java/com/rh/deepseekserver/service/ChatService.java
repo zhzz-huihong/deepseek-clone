@@ -1,9 +1,12 @@
 package com.rh.deepseekserver.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rh.deepseekserver.context.ContextBuilder;
 import com.rh.deepseekserver.dto.ChatStreamEvent;
 import com.rh.deepseekserver.entity.ChatMessage;
 import com.rh.deepseekserver.llm.DeepSeekClient;
+import com.rh.deepseekserver.rag.QueryRewriteService;
 import com.rh.deepseekserver.rag.RagChatOrchestrator;
 import com.rh.deepseekserver.rag.RagCitation;
 import com.rh.deepseekserver.search.WebSearchCitation;
@@ -22,12 +25,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 @Service
 public class ChatService {
 
     private static final int INPUT_BUDGET = 6000;
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final DeepSeekClient deepSeekClient;
     private final ChatMessageService messageService;
@@ -37,6 +42,7 @@ public class ChatService {
     private final RagChatOrchestrator ragChatOrchestrator;
     private final WebSearchService webSearchService;
     private final UserLlmConfigService userLlmConfigService;
+    private final QueryRewriteService queryRewriteService;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChatService.class);
 
     /**
@@ -123,7 +129,6 @@ public class ChatService {
         );
     }
 
-    @Autowired
     public ChatService(
             DeepSeekClient deepSeekClient,
             ChatMessageService messageService,
@@ -134,6 +139,31 @@ public class ChatService {
             WebSearchService webSearchService,
             UserLlmConfigService userLlmConfigService
     ) {
+        this(
+                deepSeekClient,
+                messageService,
+                contextBuilder,
+                conversationService,
+                streamGuard,
+                ragChatOrchestrator,
+                webSearchService,
+                userLlmConfigService,
+                null
+        );
+    }
+
+    @Autowired
+    public ChatService(
+            DeepSeekClient deepSeekClient,
+            ChatMessageService messageService,
+            ContextBuilder contextBuilder,
+            ConversationService conversationService,
+            ConversationStreamGuard streamGuard,
+            RagChatOrchestrator ragChatOrchestrator,
+            WebSearchService webSearchService,
+            UserLlmConfigService userLlmConfigService,
+            QueryRewriteService queryRewriteService
+    ) {
         this.deepSeekClient = deepSeekClient;
         this.messageService = messageService;
         this.contextBuilder = contextBuilder;
@@ -142,6 +172,7 @@ public class ChatService {
         this.ragChatOrchestrator = ragChatOrchestrator;
         this.webSearchService = webSearchService;
         this.userLlmConfigService = userLlmConfigService;
+        this.queryRewriteService = queryRewriteService;
     }
 
     /**
@@ -192,11 +223,16 @@ public class ChatService {
             String message,
             Supplier<RagInput> blockingRagPreparation
     ) {
+        Objects.requireNonNull(
+                blockingRagPreparation,
+                "RAG 准备过程不能为空"
+        );
         return streamChatEventsWithPreparation(
                 userId,
                 conversationId,
                 message,
-                blockingRagPreparation,
+                searchQuery -> blockingRagPreparation.get(),
+                false,
                 false,
                 false
         )
@@ -262,15 +298,15 @@ public class ChatService {
                 userId,
                 conversationId,
                 message,
-                () -> {
+                searchQuery -> {
                     var ragPrepared = ragChatOrchestrator.prepare(
                             userId,
-                            message,
+                            searchQuery,
                             ragEnabled,
                             topK
                     );
                     var webPrepared = (webSearchEnabled && webSearchService != null)
-                            ? webSearchService.prepare(message, true, ragEnabled)
+                            ? webSearchService.prepare(searchQuery, true, ragEnabled)
                             : WebSearchService.PreparedWebSearch.disabled();
 
                     String combinedInstructions = mergeInstructions(
@@ -290,7 +326,8 @@ public class ChatService {
                     );
                 },
                 thinkingEnabled,
-                ragEnabled
+                ragEnabled,
+                webSearchEnabled
         );
     }
 
@@ -323,9 +360,10 @@ public class ChatService {
             Long userId,
             Long conversationId,
             String message,
-            Supplier<RagInput> blockingRagPreparation,
+            Function<String, RagInput> blockingRagPreparation,
             boolean thinkingEnabled,
-            boolean ragEnabled
+            boolean ragEnabled,
+            boolean webSearchEnabled
     ) {
         // 注意：这里的 userId 必须来自已验证的 JWT 身份
         if (userId == null) {
@@ -361,6 +399,8 @@ public class ChatService {
             );
         }
 
+        boolean needsRetrieval = ragEnabled || webSearchEnabled;
+
         return Flux.defer(() ->
                 doStreamChat(
                         userId,
@@ -368,6 +408,7 @@ public class ChatService {
                         message,
                         blockingRagPreparation,
                         thinkingEnabled,
+                        needsRetrieval,
                         userApiKey
                 )
         ).doFinally(signal -> {
@@ -382,8 +423,9 @@ public class ChatService {
             Long userId,
             Long conversationId,
             String message,
-            Supplier<RagInput> blockingRagPreparation,
+            Function<String, RagInput> blockingRagPreparation,
             boolean thinkingEnabled,
+            boolean needsRetrieval,
             String userApiKey
     ) {
         // 每个订阅独立维护缓冲区与最终状态
@@ -392,6 +434,10 @@ public class ChatService {
         AtomicBoolean finalized = new AtomicBoolean(false);
         AtomicReference<Long> assistantMessageId =
                 new AtomicReference<>();
+        AtomicReference<List<RagCitation>> citationsRef =
+                new AtomicReference<>(List.of());
+        AtomicReference<List<WebSearchCitation>> webCitationsRef =
+                new AtomicReference<>(List.of());
 
         // 1. MyBatis 是阻塞式调用：查询历史，并在同一事务中创建本轮消息。
         Mono<ChatSession> session = Mono.fromCallable(() -> {
@@ -414,13 +460,25 @@ public class ChatService {
                 })
                 .subscribeOn(Schedulers.boundedElastic());
 
-        // 2. Embedding、Qdrant 和 MyBatis RAG 查询同样是阻塞式调用。
+        // 2. 多轮 Query 改写 + Embedding、Qdrant 和 MyBatis RAG 查询均属于阻塞式调用。
         // 必须在消息创建后执行，才能在检索失败时持久化 FAILED。
         Mono<PreparedRequest> preparedMessages =
                 session.flatMap(chatSession ->
                         Mono.fromCallable(() -> {
+                                    String searchQuery = message;
+                                    if (needsRetrieval
+                                            && queryRewriteService != null
+                                            && !chatSession.history().isEmpty()
+                                            && userApiKey != null) {
+                                        searchQuery = queryRewriteService.rewrite(
+                                                chatSession.history(),
+                                                message,
+                                                userApiKey
+                                        );
+                                    }
+
                                     RagInput ragInput =
-                                            blockingRagPreparation.get();
+                                            blockingRagPreparation.apply(searchQuery);
                                     if (ragInput == null) {
                                         ragInput = RagInput.empty();
                                     }
@@ -446,6 +504,9 @@ public class ChatService {
         // 3. DeepSeek WebClient 保持响应式流，不切换到 boundedElastic。
         Flux<ChatStreamEvent> generated = preparedMessages
                 .flatMapMany(prepared -> {
+                    citationsRef.set(prepared.citations());
+                    webCitationsRef.set(prepared.webCitations());
+
                     Flux<ChatStreamEvent> titleEvent =
                             (prepared.autoTitle() == null || prepared.autoTitle().isBlank())
                                     ? Flux.empty()
@@ -513,6 +574,8 @@ public class ChatService {
                                 assistantMessageId.get(),
                                 buffer,
                                 reasoningBuffer,
+                                citationsRef.get(),
+                                webCitationsRef.get(),
                                 finalized,
                                 "COMPLETED"
                         ).thenMany(Flux.empty())
@@ -522,6 +585,8 @@ public class ChatService {
                                 assistantMessageId.get(),
                                 buffer,
                                 reasoningBuffer,
+                                citationsRef.get(),
+                                webCitationsRef.get(),
                                 finalized,
                                 "FAILED"
                         ).thenMany(Flux.error(error))
@@ -531,6 +596,8 @@ public class ChatService {
                         assistantMessageId.get(),
                         buffer,
                         reasoningBuffer,
+                        citationsRef.get(),
+                        webCitationsRef.get(),
                         finalized,
                         "CANCELLED"
                 ));
@@ -540,6 +607,8 @@ public class ChatService {
             Long messageId,
             StringBuilder buffer,
             StringBuilder reasoningBuffer,
+            List<RagCitation> citations,
+            List<WebSearchCitation> webCitations,
             AtomicBoolean finalized,
             String status) {
 
@@ -552,6 +621,8 @@ public class ChatService {
                                 messageId,
                                 buffer,
                                 reasoningBuffer,
+                                citations,
+                                webCitations,
                                 finalized,
                                 status
                         ))
@@ -563,6 +634,8 @@ public class ChatService {
             Long messageId,
             StringBuilder buffer,
             StringBuilder reasoningBuffer,
+            List<RagCitation> citations,
+            List<WebSearchCitation> webCitations,
             AtomicBoolean finalized,
             String status) {
 
@@ -575,6 +648,8 @@ public class ChatService {
                         messageId,
                         buffer,
                         reasoningBuffer,
+                        citations,
+                        webCitations,
                         finalized,
                         status
                 ));
@@ -587,6 +662,8 @@ public class ChatService {
             Long messageId,
             StringBuilder buffer,
             StringBuilder reasoningBuffer,
+            List<RagCitation> citations,
+            List<WebSearchCitation> webCitations,
             AtomicBoolean finalized,
             String status
     ) {
@@ -596,17 +673,31 @@ public class ChatService {
         }
 
         try {
-            if (reasoningBuffer.length() > 0) {
+            String content = buffer.toString();
+            String reasoning = reasoningBuffer.length() > 0 ? reasoningBuffer.toString() : null;
+            String sourcesJson = serializeRagCitations(citations, content);
+            String webSourcesJson = serializeWebCitations(webCitations);
+
+            if (sourcesJson != null || webSourcesJson != null) {
                 messageService.update(
                         messageId,
-                        buffer.toString(),
-                        reasoningBuffer.toString(),
+                        content,
+                        reasoning,
+                        sourcesJson,
+                        webSourcesJson,
+                        status
+                );
+            } else if (reasoning != null) {
+                messageService.update(
+                        messageId,
+                        content,
+                        reasoning,
                         status
                 );
             } else {
                 messageService.update(
                         messageId,
-                        buffer.toString(),
+                        content,
                         status
                 );
             }
@@ -617,6 +708,39 @@ public class ChatService {
                     status,
                     e
             );
+        }
+    }
+
+    private String serializeRagCitations(List<RagCitation> citations, String content) {
+        if (citations == null || citations.isEmpty()) {
+            return null;
+        }
+        List<RagCitation> toSave = citations;
+        if (content != null && !content.isBlank()) {
+            List<RagCitation> cited = citations.stream()
+                    .filter(c -> c.citation() != null && content.contains(c.citation()))
+                    .toList();
+            if (!cited.isEmpty()) {
+                toSave = cited;
+            }
+        }
+        try {
+            return OBJECT_MAPPER.writeValueAsString(toSave);
+        } catch (JsonProcessingException e) {
+            log.warn("序列化知识库引用来源失败", e);
+            return null;
+        }
+    }
+
+    private String serializeWebCitations(List<WebSearchCitation> webCitations) {
+        if (webCitations == null || webCitations.isEmpty()) {
+            return null;
+        }
+        try {
+            return OBJECT_MAPPER.writeValueAsString(webCitations);
+        } catch (JsonProcessingException e) {
+            log.warn("序列化联网搜索来源失败", e);
+            return null;
         }
     }
 }

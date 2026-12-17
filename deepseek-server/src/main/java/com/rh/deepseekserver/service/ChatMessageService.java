@@ -94,6 +94,26 @@ public class ChatMessageService {
         }
     }
 
+    @Transactional
+    public void update(
+            Long id,
+            String content,
+            String reasoningContent,
+            String sourcesJson,
+            String webSourcesJson,
+            String status) {
+
+        int rows = mapper.updateFull(
+                id, content, reasoningContent, sourcesJson, webSourcesJson, status
+        );
+
+        if (rows != 1) {
+            throw new IllegalStateException(
+                    "消息更新失败，ID：" + id
+            );
+        }
+    }
+
     public List<ChatMessage> list(Long conversationId) {
         return mapper.findByConversationId(conversationId);
     }

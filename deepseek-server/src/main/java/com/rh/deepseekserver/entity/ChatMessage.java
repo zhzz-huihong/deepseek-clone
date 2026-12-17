@@ -9,6 +9,8 @@ public class ChatMessage {
     private String role;
     private String content;
     private String reasoningContent;
+    private String sourcesJson;
+    private String webSourcesJson;
     private String status;
     private Integer promptTokens;
     private Integer completionTokens;
@@ -54,6 +56,22 @@ public class ChatMessage {
 
     public void setReasoningContent(String reasoningContent) {
         this.reasoningContent = reasoningContent;
+    }
+
+    public String getSourcesJson() {
+        return sourcesJson;
+    }
+
+    public void setSourcesJson(String sourcesJson) {
+        this.sourcesJson = sourcesJson;
+    }
+
+    public String getWebSourcesJson() {
+        return webSourcesJson;
+    }
+
+    public void setWebSourcesJson(String webSourcesJson) {
+        this.webSourcesJson = webSourcesJson;
     }
 
     public String getStatus() {

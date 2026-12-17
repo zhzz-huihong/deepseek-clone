@@ -1,15 +1,24 @@
 <script setup>
 defineProps({
   conversations: { type: Array, default: () => [] },
-  activeId: { type: Number, default: null }
+  activeId: { type: Number, default: null },
+  activeView: { type: String, default: 'chat' }
 })
-const emit = defineEmits(['create', 'select', 'delete', 'rename'])
+const emit = defineEmits(['create', 'select', 'delete', 'rename', 'open-knowledge'])
 </script>
 
 <template>
   <aside class="sidebar">
     <div class="brand">DeepSeek Clone</div>
     <button class="create-button" @click="emit('create')">＋ 新建对话</button>
+    <button
+      type="button"
+      class="knowledge-button"
+      :class="{ active: activeView === 'knowledge' }"
+      @click="emit('open-knowledge')"
+    >
+      知识库管理
+    </button>
     <div class="section-label">历史对话</div>
     <TransitionGroup name="conv-list" tag="div" class="conversation-list">
       <div
@@ -35,6 +44,10 @@ const emit = defineEmits(['create', 'select', 'delete', 'rename'])
 .create-button { width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; padding: 12px; text-align: left; cursor: pointer; color: #1f2937; font-size: 14px; transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease; }
 .create-button:hover { background: #eff6ff; border-color: #93c5fd; }
 .create-button:active { transform: scale(0.98); }
+.knowledge-button { width: 100%; margin-top: 8px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; padding: 11px 12px; text-align: left; cursor: pointer; color: #334155; font-size: 14px; transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease; }
+.knowledge-button:hover { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+.knowledge-button.active { background: #dbeafe; border-color: #93c5fd; color: #1e3a8a; font-weight: 600; }
+.knowledge-button:active { transform: scale(0.98); }
 .section-label { font-size: 12px; color: #64748b; padding: 22px 10px 10px; }
 .conversation-list { overflow-y: auto; min-height: 0; position: relative; }
 .conversation { position: relative; display: flex; align-items: center; border-radius: 9px; margin-bottom: 4px; transition: background-color 0.16s ease; }

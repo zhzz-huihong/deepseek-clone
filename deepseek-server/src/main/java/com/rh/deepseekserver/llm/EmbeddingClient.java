@@ -27,6 +27,9 @@ public class EmbeddingClient {
 
         this.webClient = builder
                 .baseUrl(properties.baseUrl())
+                .codecs(configurer -> configurer
+                        .defaultCodecs()
+                        .maxInMemorySize(16 * 1024 * 1024))
                 .build();
     }
 

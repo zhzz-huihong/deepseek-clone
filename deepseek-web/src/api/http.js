@@ -20,7 +20,11 @@ export async function apiFetch(url, options = {}) {
     headers.set('Authorization', `Bearer ${token}`)
   }
 
-  if (options.body != null && !headers.has('Content-Type')) {
+  if (
+    options.body != null &&
+    !(options.body instanceof FormData) &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json')
   }
 

@@ -60,8 +60,9 @@ public class KnowledgeEmbeddingService {
         var document = documentService.get(
                 userId, documentId);
 
-        // 2. 必须先完成 Day 2 文本处理
-        if (!"READY".equals(document.getStatus())) {
+        // 2. 必须先完成 Day 2 文本处理（允许对已索引文档重新生成向量）
+        if (!"READY".equals(document.getStatus())
+                && !"INDEXED".equals(document.getStatus())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "文档尚未完成文本解析");

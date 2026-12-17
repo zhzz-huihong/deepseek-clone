@@ -89,6 +89,47 @@ public class DeepSeekClient {
     }
 
     /**
+     * 轻量同步非流式调用（用于多轮 Query 改写等短任务），按请求注入用户 API Key。
+     */
+    public String chatOnce(
+            List<Map<String, String>> messages,
+            String apiKey,
+            int maxTokens,
+            Duration timeout
+    ) {
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalArgumentException("API Key 不能为空");
+        }
+
+        Map<String, Object> request = Map.of(
+                "model", model,
+                "messages", messages,
+                "thinking", Map.of("type", "disabled"),
+                "temperature", 0.1,
+                "max_tokens", Math.max(16, maxTokens),
+                "stream", false
+        );
+
+        JsonNode response = webClient.post()
+                .uri("/chat/completions")
+                .headers(headers -> headers.setBearerAuth(apiKey.trim()))
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(JsonNode.class)
+                .block(timeout != null ? timeout : Duration.ofSeconds(5));
+
+        if (response == null) {
+            return "";
+        }
+
+        return response.path("choices")
+                .path(0)
+                .path("message")
+                .path("content")
+                .asText("");
+    }
+
+    /**
      * 流式模式  消息进行增量显示
      * @param message
      * @return

@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -199,7 +201,14 @@ class ChatServiceTest {
         assertEquals("sources", events.get(0).name());
         assertEquals("message", events.get(1).name());
         assertEquals("回答", events.get(1).data());
-        verify(messageService).update(99L, "回答", "COMPLETED");
+        verify(messageService).update(
+                eq(99L),
+                eq("回答"),
+                isNull(),
+                contains("\"documentId\":7"),
+                isNull(),
+                eq("COMPLETED")
+        );
     }
 
     @Test
@@ -309,7 +318,14 @@ class ChatServiceTest {
         assertEquals("web_sources", events.get(0).name());
         assertEquals("message", events.get(1).name());
         assertEquals("联网回答", events.get(1).data());
-        verify(messageService).update(99L, "联网回答", "COMPLETED");
+        verify(messageService).update(
+                eq(99L),
+                eq("联网回答"),
+                isNull(),
+                isNull(),
+                contains("\"title\":\"DeepSeek 官网\""),
+                eq("COMPLETED")
+        );
     }
 
     @Test
